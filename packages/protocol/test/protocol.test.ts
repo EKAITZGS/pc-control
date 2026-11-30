@@ -41,6 +41,10 @@ describe("validateAgentMessage", () => {
       payload: { cpu_percent: 0, temperature_c: null, ram_used_bytes: 1, ram_total_bytes: 2 } }), DEV).ok).toBe(true));
   it("rejects out-of-range metrics", () =>
     expect(validateAgentMessage(msg({ type: "METRICS_UPDATE", payload: { cpu_percent: 140 } }), DEV).ok).toBe(false));
+  it("checks the GPU temperature range", () => {
+    expect(validateAgentMessage(msg({ type: "METRICS_UPDATE", command_id: null, payload: { gpu_temperature_c: 47.5 } }), DEV).ok).toBe(true);
+    expect(validateAgentMessage(msg({ type: "METRICS_UPDATE", command_id: null, payload: { gpu_temperature_c: 900 } }), DEV).ok).toBe(false);
+  });
   it("whitelists operations", () => {
     expect(isOperation("SHUTDOWN")).toBe(true);
     expect(isOperation("FORMAT_C")).toBe(false);

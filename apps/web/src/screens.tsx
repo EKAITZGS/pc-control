@@ -226,7 +226,8 @@ function AppsSheet({ device, onClose }: { device: Device; onClose: () => void })
       <ul className="apps-list">
         {apps?.map((a) => (
           <li key={a.pid}>
-            <span className="app-badge" aria-hidden>{label(a).slice(0, 1).toUpperCase()}</span>
+            {a.icon ? <img className="app-badge" src={`data:image/png;base64,${a.icon}`} alt="" />
+              : <span className="app-badge" aria-hidden>{label(a).slice(0, 1).toUpperCase()}</span>}
             <span className="grow">
               <strong>{label(a)}</strong>
               <small className="muted">{a.title !== label(a) ? `${a.title} · ` : ""}{gb(a.memory_bytes)}</small>
@@ -344,8 +345,10 @@ export function Monitoring({ data, id, go }: { data: Data; id?: string; go: (p: 
         <MonitorCard icon={<Cpu size={24} />} label="CPU" value={on ? pct(s?.cpu_percent) : "—"} points={series("cpu")} />
         <MonitorCard icon={<MemoryStick size={24} />} label="RAM" value={on ? pct(ramPct(s)) : "—"}
           sub={on && s?.ram_total_bytes ? `${gb(s.ram_used_bytes).replace(" GB", "")} / ${gb(s.ram_total_bytes)}` : undefined} points={series("ram")} />
-        <MonitorCard icon={<Thermometer size={24} />} label="Temperatura" value={s?.temperature_c != null ? `${Math.round(s.temperature_c)} °C` : "—"}
-          sub={s?.temperature_c == null ? "Sensor no disponible en este equipo" : undefined} points={series("temp")} unit=" °C" max={110} />
+        <MonitorCard icon={<Thermometer size={24} />} label="Temperatura CPU" value={on && s?.temperature_c != null ? `${Math.round(s.temperature_c)} °C` : "—"}
+          sub={s?.temperature_c == null ? "Este equipo no expone el sensor" : undefined} points={series("temp")} unit=" °C" max={110} />
+        <MonitorCard icon={<Thermometer size={24} />} label="Temperatura GPU" value={on && s?.gpu_temperature_c != null ? `${Math.round(s.gpu_temperature_c)} °C` : "—"}
+          sub={s?.gpu_temperature_c == null ? "Actualiza el agente a la 0.3 o superior" : undefined} points={series("gpu")} unit=" °C" max={110} />
         <MonitorCard icon={<HardDrive size={24} />} label="Almacenamiento" value={disk ? pct(disk.pct) : "—"}
           sub={disk ? `${gb(disk.used).replace(" GB", "")} / ${gb(disk.total)}` : undefined} points={series("disk")} />
       </div>

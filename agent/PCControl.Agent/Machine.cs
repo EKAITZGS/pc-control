@@ -42,23 +42,35 @@ public static partial class Machine
         var disks = new JsonArray();
         foreach (var d in DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady))
             disks.Add(new JsonObject { ["name"] = d.Name, ["total_bytes"] = d.TotalSize, ["free_bytes"] = d.AvailableFreeSpace });
+        var temps = Sensors.Read();
         return new JsonObject
         {
             ["cpu_percent"] = await CpuPercentAsync(),
             ["ram_used_bytes"] = memOk ? (long)(mem.ullTotalPhys - mem.ullAvailPhys) : null,
             ["ram_total_bytes"] = memOk ? (long)mem.ullTotalPhys : null,
-            // shortcut: no temperature sensor reading yet (WMI thermal zones are unreliable), add LibreHardwareMonitor in phase 5
-            ["temperature_c"] = null,
+            ["temperature_c"] = temps.Cpu,
+            ["gpu_temperature_c"] = temps.Gpu,
             ["uptime_seconds"] = Environment.TickCount64 / 1000,
             ["disks"] = disks,
         };
     }
 
+    static (long idle, long kernel, long user)? lastCpu;
+
+    /// <summary>Average CPU use since the previous reading (≈ the whole minute between samples), so load spikes
+    /// between samples are not missed. The first call measures 500 ms.</summary>
     static async Task<double?> CpuPercentAsync()
     {
-        if (!GetSystemTimes(out var i1, out var k1, out var u1)) return null;
-        await Task.Delay(500);
+        var prev = lastCpu;
+        if (prev is null)
+        {
+            if (!GetSystemTimes(out var a, out var b, out var c)) return null;
+            prev = (a, b, c);
+            await Task.Delay(500);
+        }
+        var (i1, k1, u1) = prev.Value;
         if (!GetSystemTimes(out var i2, out var k2, out var u2)) return null;
+        lastCpu = (i2, k2, u2);
         double idle = i2 - i1, total = (k2 - k1) + (u2 - u1); // kernel time includes idle time
         return total <= 0 ? null : Math.Round(Math.Clamp((total - idle) / total * 100, 0, 100), 1);
     }

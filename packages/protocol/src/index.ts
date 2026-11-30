@@ -78,7 +78,8 @@ export type ValidationResult = { ok: true; msg: Envelope<AgentMessageType> } | {
 
 /** Validates a message received from an agent. `deviceId` is the authenticated socket's device. */
 export function validateAgentMessage(raw: string, deviceId: string, now = Date.now()): ValidationResult {
-  if (raw.length > 64 * 1024) return { ok: false, error: "TOO_LARGE" };
+  // 256 KB: LIST_APPS results carry one small PNG icon per app (Cloudflare caps a message at 1 MB).
+  if (raw.length > 256 * 1024) return { ok: false, error: "TOO_LARGE" };
   let m: unknown;
   try { m = JSON.parse(raw); } catch { return { ok: false, error: "INVALID_JSON" }; }
   if (!isObj(m)) return { ok: false, error: "NOT_OBJECT" };
@@ -99,6 +100,7 @@ export function validateAgentMessage(raw: string, deviceId: string, now = Date.n
   } else {
     const ok = numOrNull(p.cpu_percent ?? null, 0, 100) && numOrNull(p.ram_used_bytes ?? null)
       && numOrNull(p.ram_total_bytes ?? null) && numOrNull(p.temperature_c ?? null, -50, 150)
+      && numOrNull(p.gpu_temperature_c ?? null, -50, 150)
       && numOrNull(p.uptime_seconds ?? null) && (p.disks == null || Array.isArray(p.disks))
       && (p.system_info == null || isObj(p.system_info));
     if (!ok) return { ok: false, error: "BAD_PAYLOAD" };

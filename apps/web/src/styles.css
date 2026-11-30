@@ -163,6 +163,7 @@ input:focus, select:focus { outline: none; border-color: var(--green); }
 .apps-list small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .apps-list .btn.small { min-width: 84px; }
 .app-badge { flex: none; width: 40px; height: 40px; border-radius: 12px; display: grid; place-items: center; background: var(--surface);
+img.app-badge { padding: 4px; object-fit: contain; }
   border: 1px solid var(--border-strong); color: var(--green); font-weight: 800; font-family: Montserrat, sans-serif; }
 .app-stuck { display: block; font-size: 12.5px; color: #fde68a; margin-top: 4px; }
 .app-stuck .link { margin-left: 6px; font-size: 12.5px; padding: 0; }

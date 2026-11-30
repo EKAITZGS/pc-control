@@ -17,6 +17,10 @@ export class DeviceHub extends DurableObject<SupabaseEnv> {
     for (const t of ["metrics_min", "metrics_hour"])
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${t} (ts INTEGER PRIMARY KEY, n INTEGER NOT NULL DEFAULT 1,
         cpu REAL, ram REAL, temp REAL, disk REAL)`);
+    // v0.3: GPU temperature. SQLite has no ADD COLUMN IF NOT EXISTS, so check the schema first.
+    for (const t of ["metrics_min", "metrics_hour"])
+      if (!ctx.storage.sql.exec(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = 'gpu'`).toArray().length)
+        ctx.storage.sql.exec(`ALTER TABLE ${t} ADD COLUMN gpu REAL`);
   }
 
   /** Stores one sample per minute and folds it into the hourly average. Percentages; null = not available. */
@@ -27,18 +31,19 @@ export class DeviceHub extends DurableObject<SupabaseEnv> {
     const disks = Array.isArray(p.disks) ? (p.disks as { total_bytes: number; free_bytes: number }[]) : null;
     const dTotal = disks?.reduce((a, d) => a + d.total_bytes, 0) ?? 0;
     const disk = disks && dTotal ? ((dTotal - disks.reduce((a, d) => a + d.free_bytes, 0)) / dTotal) * 100 : null;
-    const temp = num(p.temperature_c);
+    const temp = num(p.temperature_c), gpu = num(p.gpu_temperature_c);
     const now = Date.now(), sql = this.ctx.storage.sql;
-    sql.exec("INSERT OR REPLACE INTO metrics_min (ts, cpu, ram, temp, disk) VALUES (?, ?, ?, ?, ?)",
-      Math.floor(now / 60_000) * 60_000, cpu, ram, temp, disk);
+    sql.exec("INSERT OR REPLACE INTO metrics_min (ts, cpu, ram, temp, disk, gpu) VALUES (?, ?, ?, ?, ?, ?)",
+      Math.floor(now / 60_000) * 60_000, cpu, ram, temp, disk, gpu);
     // Running average; avg() of NULL stays NULL so "not available" is never turned into 0.
-    sql.exec(`INSERT INTO metrics_hour (ts, n, cpu, ram, temp, disk) VALUES (?, 1, ?, ?, ?, ?)
+    sql.exec(`INSERT INTO metrics_hour (ts, n, cpu, ram, temp, disk, gpu) VALUES (?, 1, ?, ?, ?, ?, ?)
       ON CONFLICT(ts) DO UPDATE SET n = n + 1,
         cpu = CASE WHEN excluded.cpu IS NULL THEN cpu ELSE (coalesce(cpu, excluded.cpu) * n + excluded.cpu) / (n + 1) END,
         ram = CASE WHEN excluded.ram IS NULL THEN ram ELSE (coalesce(ram, excluded.ram) * n + excluded.ram) / (n + 1) END,
         temp = CASE WHEN excluded.temp IS NULL THEN temp ELSE (coalesce(temp, excluded.temp) * n + excluded.temp) / (n + 1) END,
-        disk = CASE WHEN excluded.disk IS NULL THEN disk ELSE (coalesce(disk, excluded.disk) * n + excluded.disk) / (n + 1) END`,
-      Math.floor(now / 3_600_000) * 3_600_000, cpu, ram, temp, disk);
+        disk = CASE WHEN excluded.disk IS NULL THEN disk ELSE (coalesce(disk, excluded.disk) * n + excluded.disk) / (n + 1) END,
+        gpu = CASE WHEN excluded.gpu IS NULL THEN gpu ELSE (coalesce(gpu, excluded.gpu) * n + excluded.gpu) / (n + 1) END`,
+      Math.floor(now / 3_600_000) * 3_600_000, cpu, ram, temp, disk, gpu);
     sql.exec("DELETE FROM metrics_min WHERE ts < ?", now - 86_400_000);
     sql.exec("DELETE FROM metrics_hour WHERE ts < ?", now - 30 * 86_400_000);
   }
@@ -51,7 +56,7 @@ export class DeviceHub extends DurableObject<SupabaseEnv> {
     };
     const [table, ms] = span[range ?? ""] ?? span["1h"];
     const since = now - ms;
-    return this.ctx.storage.sql.exec(`SELECT ts, cpu, ram, temp, disk FROM ${table} WHERE ts >= ? ORDER BY ts`, since).toArray();
+    return this.ctx.storage.sql.exec(`SELECT ts, cpu, ram, temp, disk, gpu FROM ${table} WHERE ts >= ? ORDER BY ts`, since).toArray();
   }
 
   async fetch(req: Request): Promise<Response> {
@@ -141,7 +146,7 @@ export class DeviceHub extends DurableObject<SupabaseEnv> {
     const p = msg.payload;
     if ("cpu_percent" in p) this.recordMetrics(p);
     const snapshot: Record<string, unknown> = { online: true, last_seen_at: now, updated_at: now };
-    for (const k of ["cpu_percent", "ram_used_bytes", "ram_total_bytes", "temperature_c", "uptime_seconds", "disks", "system_info"])
+    for (const k of ["cpu_percent", "ram_used_bytes", "ram_total_bytes", "temperature_c", "gpu_temperature_c", "uptime_seconds", "disks", "system_info"])
       if (k in p) snapshot[k] = p[k];
     // bigint columns reject fractions; the validator only checks they are finite non-negative numbers.
     for (const k of ["ram_used_bytes", "ram_total_bytes", "uptime_seconds"])

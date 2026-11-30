@@ -10,7 +10,7 @@ export const AGENT_DOWNLOAD = "https://github.com/EKAITZGS/pc-control/releases/l
 export type Device = { id: string; name: string; os_version: string | null; created_at: string };
 export type Status = {
   device_id: string; online: boolean; last_seen_at: string | null; cpu_percent: number | null;
-  ram_used_bytes: number | null; ram_total_bytes: number | null; temperature_c: number | null;
+  ram_used_bytes: number | null; ram_total_bytes: number | null; temperature_c: number | null; gpu_temperature_c: number | null;
   uptime_seconds: number | null; disks: { name: string; total_bytes: number; free_bytes: number }[] | null;
   system_info: { os?: string; cpu_model?: string; sleep_supported?: boolean } | null;
 };
@@ -18,7 +18,7 @@ export type Command = {
   id: string; device_id: string; operation: string; status: string; created_at: string; error: string | null;
   result?: Record<string, unknown> | null;
 };
-export type OpenApp = { pid: number; name: string; title: string; description: string | null; memory_bytes: number };
+export type OpenApp = { pid: number; name: string; title: string; description: string | null; memory_bytes: number; icon?: string | null };
 
 /** Sends an order and follows it until the agent reports a final state (the API only knows it was sent). */
 export async function runCommand(deviceId: string, operation: string, opts: { params?: object; confirm?: boolean } = {}): Promise<Command> {
@@ -38,7 +38,7 @@ export type Schedule = {
   time_of_day: string | null; days: number[] | null; timezone: string; next_run_at: string | null;
   enabled: boolean; last_run_at: string | null; last_status: string | null; created_at: string;
 };
-export type MetricPoint = { ts: number; cpu: number | null; ram: number | null; temp: number | null; disk: number | null };
+export type MetricPoint = { ts: number; cpu: number | null; ram: number | null; temp: number | null; gpu: number | null; disk: number | null };
 
 /** Calls the PC CONTROL API (same origin) with the current session. Throws with the API error code. */
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {

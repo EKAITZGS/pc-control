@@ -41,18 +41,40 @@ public static class Apps
             {
                 using var p = Process.GetProcessById(pid);
                 if (Protected.Contains(p.ProcessName)) continue;
-                string? description = null;
-                try { description = p.MainModule?.FileVersionInfo.FileDescription; } catch { /* elevated or 32/64-bit mismatch */ }
+                string? description = null, icon = null;
+                try
+                {
+                    var file = p.MainModule?.FileName;
+                    description = p.MainModule?.FileVersionInfo.FileDescription;
+                    if (file is not null) icon = IconPng(file);
+                }
+                catch { /* elevated or 32/64-bit mismatch */ }
                 list.Add(new JsonObject
                 {
                     ["pid"] = pid, ["name"] = p.ProcessName, ["title"] = title,
                     ["description"] = string.IsNullOrWhiteSpace(description) ? null : description.Trim(),
                     ["memory_bytes"] = p.WorkingSet64,
+                    ["icon"] = icon,
                 });
             }
             catch { /* exited meanwhile */ }
         }
         return list.ToJsonString();
+    }
+
+    /// <summary>The exe's 32×32 icon as base64 PNG (≈1–3 KB), or null.</summary>
+    static string? IconPng(string exe)
+    {
+        try
+        {
+            using var ico = System.Drawing.Icon.ExtractAssociatedIcon(exe);
+            if (ico is null) return null;
+            using var bmp = ico.ToBitmap();
+            using var ms = new MemoryStream();
+            bmp.Save(ms, System.Drawing.Imaging.ImageFormat.Png);
+            return Convert.ToBase64String(ms.ToArray());
+        }
+        catch { return null; }
     }
 
     /// <summary>`PCControl.Agent.exe close &lt;pid&gt;` → posts WM_CLOSE to that process's windows (like clicking X).</summary>
