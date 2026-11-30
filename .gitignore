@@ -8,3 +8,4 @@ dist/
 !.dev.vars.example
 bin/
 obj/
+supabase/.db-password

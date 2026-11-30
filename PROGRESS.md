@@ -32,17 +32,19 @@
 | Vitest: 18 tests (validador, firma ECDSA, otra clave, otro device_id, ventana temporal, códigos) | ✅ |
 | `wrangler deploy --dry-run` (bundle 54 KiB y bindings) | ✅ |
 | `wrangler dev` (workerd local): `/health` 200, sin token 401, sin upgrade 426, device_id inválido 401, body inválido 400, CORS | ✅ |
-| Flujo completo con Supabase real (vincular → conectar → orden) | ⏳ necesita credenciales |
-| RLS con dos usuarios reales | ⏳ necesita proyecto Supabase |
+| Migración aplicada en Supabase real (proyecto `pc-control`, Frankfurt, Postgres 17) | ✅ |
+| E2E `npm run e2e` (Worker local + Supabase real + agente simulado ECDSA): 28 comprobaciones — vinculación, código de un solo uso, offline→FAILED, firma inválida, replay de nonce, heartbeat, métricas con `null`, ciclo completo de orden con sellos de tiempo, confirmación, lista blanca, idempotencia, aislamiento usuario B (API + RLS), credenciales ocultas, privilegios por columna, revocación (socket 4001) | ✅ |
+| Rate limiting (429 al superar 10 conexiones/min) | ✅ observado en el E2E |
 | Apagar / reiniciar / suspender | ⏳ necesita agente + PC físico |
 
 ### Errores encontrados
 - `connect` es un nombre reservado en `DurableObject` → renombrado a `acceptAgent`.
+- **Carrera en el DO** (encontrada por el E2E): los ACK del agente se procesaban en paralelo y COMPLETED llegaba antes que RECEIVED, perdiendo `received_at`/`executing_at`. Arreglado: cola por dispositivo y SENT se marca antes de enviar.
+- Docker Desktop no arranca en este PC (sockets bloqueados del 21/09, error 1920 incluso como admin) → se usa Supabase en la nube en vez de local.
 - `wrangler dev` falla con `SQLITE_CANTOPEN` en rutas de Windows muy largas → usar `npx wrangler dev --persist-to C:/tmp/pcc-state`.
 
 ### Pendiente (por orden)
-1. **Tú**: configurar Supabase y Cloudflare (ver README → Configuración).
-2. Prueba de integración real: dos usuarios, RLS y vinculación de extremo a extremo con un agente de prueba en Node.
-3. **Fase 2**: agente .NET 10 (requiere instalar el SDK de .NET 10).
+1. Supabase ✅ configurado. Cloudflare: `wrangler login` + `wrangler secret put SUPABASE_SECRET_KEY` + deploy (solo cuando lo autorices).
+2. **Fase 2**: agente .NET 10 (requiere instalar el SDK de .NET 10).
 4. Fase 4: PWA (React + Vite, Workers Static Assets).
 5. Aplazado a propósito: MFA obligatorio (`aal2`) para SHUTDOWN/RESTART, tablas `schedules` y `notification_settings`, histórico de métricas en el DO, Wake-on-LAN y entornos staging/producción en `wrangler.jsonc`.

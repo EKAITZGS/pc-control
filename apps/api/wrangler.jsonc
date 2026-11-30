@@ -14,7 +14,7 @@
   ],
   // Non-secret config. SUPABASE_SECRET_KEY goes in .dev.vars (local) or `wrangler secret put` (deployed).
   "vars": {
-    "SUPABASE_URL": "https://YOUR-PROJECT-REF.supabase.co",
+    "SUPABASE_URL": "https://pwpivkgtgcrtkgzukitj.supabase.co",
     "ALLOWED_ORIGIN": "http://localhost:5173"
   }
 }

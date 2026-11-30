@@ -51,25 +51,36 @@ export class DeviceHub extends DurableObject<SupabaseEnv> {
     await this.ctx.storage.put("deviceId", cmd.device_id);
     const ws = this.ctx.getWebSockets()[0];
     const fail = async (error: string) => {
-      await patch(this.env, `commands?id=eq.${cmd.id}&status=eq.PENDING`,
+      await patch(this.env, `commands?id=eq.${cmd.id}&status=in.(PENDING,SENT)`,
         { status: "FAILED", error, finished_at: new Date().toISOString() });
       return { status: "FAILED", error };
     };
     // Offline devices never get queued orders: they fail now, not on reconnect.
     if (!ws) return fail("DEVICE_OFFLINE");
+    // Mark SENT before sending, so the agent's acks can never arrive ahead of it.
+    await patch(this.env, `commands?id=eq.${cmd.id}&status=eq.PENDING`, { status: "SENT", sent_at: new Date().toISOString() });
     try {
       ws.send(JSON.stringify(commandRequest(cmd.device_id, cmd.id, cmd.operation, cmd.expires_at)));
     } catch {
       return fail("DEVICE_OFFLINE");
     }
-    await patch(this.env, `commands?id=eq.${cmd.id}&status=eq.PENDING`, { status: "SENT", sent_at: new Date().toISOString() });
     const at = Date.parse(cmd.expires_at) + 1000;
     const current = await this.ctx.storage.getAlarm();
     if (current === null || current > at) await this.ctx.storage.setAlarm(at);
     return { status: "SENT" };
   }
 
-  async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
+  // Durable Objects interleave events while awaiting fetch(); this chain keeps an agent's messages in order
+  // (otherwise COMPLETED can land before RECEIVED and the forward-only filter drops the earlier stamps).
+  private inbox: Promise<void> = Promise.resolve();
+
+  webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
+    const next = this.inbox.then(() => this.handleMessage(ws, data)).catch((e) => console.error("agent message", e));
+    this.inbox = next;
+    return next;
+  }
+
+  private async handleMessage(ws: WebSocket, data: string | ArrayBuffer) {
     const { deviceId } = ws.deserializeAttachment() as { deviceId: string };
     if (typeof data !== "string") return ws.close(1003, "TEXT_ONLY");
     const v = validateAgentMessage(data, deviceId);

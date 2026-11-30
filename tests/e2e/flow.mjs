@@ -1,0 +1,162 @@
+// End-to-end test against a running Worker (`wrangler dev`) and a real Supabase project.
+// Simulates the Windows agent (ECDSA P-256 like the .NET agent) and two users. Creates throwaway users, deletes them at the end.
+// Usage: node tests/e2e/flow.mjs [apiBase]   (reads apps/api/.dev.vars and apps/api/wrangler.jsonc)
+import { readFileSync } from "node:fs";
+import { randomBytes, webcrypto as wc } from "node:crypto";
+
+const API = process.argv[2] ?? "http://127.0.0.1:8787";
+const vars = Object.fromEntries(readFileSync("apps/api/.dev.vars", "utf8").split("\n").filter(Boolean).map((l) => l.split(/=(.*)/s).slice(0, 2)));
+const SB = readFileSync("apps/api/wrangler.jsonc", "utf8").match(/"SUPABASE_URL":\s*"([^"]+)"/)[1];
+const SECRET = vars.SUPABASE_SECRET_KEY, PUB = vars.SUPABASE_PUBLISHABLE_KEY;
+
+let pass = 0, fail = 0;
+const check = (name, ok, extra = "") => { ok ? pass++ : fail++; console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok ? "" : "  " + extra}`); };
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const b64 = (buf) => Buffer.from(buf).toString("base64");
+const json = async (r) => { try { return await r.json(); } catch { return null; } };
+
+// ---------- users ----------
+const users = [];
+async function makeUser(tag) {
+  const email = `e2e-${tag}-${Date.now()}@pccontrol.test`, password = randomBytes(18).toString("base64url");
+  const r = await fetch(`${SB}/auth/v1/admin/users`, { method: "POST", headers: { apikey: SECRET, "Content-Type": "application/json" },
+    body: JSON.stringify({ email, password, email_confirm: true }) });
+  const u = await json(r); if (!r.ok) throw new Error(`create user: ${r.status} ${JSON.stringify(u)}`);
+  users.push(u.id);
+  const t = await json(await fetch(`${SB}/auth/v1/token?grant_type=password`, { method: "POST",
+    headers: { apikey: PUB, "Content-Type": "application/json" }, body: JSON.stringify({ email, password }) }));
+  return { id: u.id, token: t.access_token };
+}
+const api = (user, path, init = {}) => fetch(`${API}${path}`, { ...init,
+  headers: { "Content-Type": "application/json", ...(user ? { Authorization: `Bearer ${user.token}` } : {}), ...init.headers } });
+const rest = (user, path, init = {}) => fetch(`${SB}/rest/v1/${path}`, { ...init,
+  headers: { apikey: PUB, Authorization: `Bearer ${user.token}`, "Content-Type": "application/json", ...init.headers } });
+
+// ---------- fake agent ----------
+const kp = await wc.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign", "verify"]);
+const spki = b64(await wc.subtle.exportKey("spki", kp.publicKey));
+async function handshake(deviceId) {
+  const ts = String(Date.now()), nonce = b64(randomBytes(16));
+  const sig = b64(await wc.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, kp.privateKey,
+    new TextEncoder().encode(`PCCONTROL-AUTH-v1\n${deviceId}\n${ts}\n${nonce}`)));
+  return { "X-Device-Id": deviceId, "X-Timestamp": ts, "X-Nonce": nonce, "X-Signature": sig };
+}
+function connect(headers) {
+  return new Promise((resolve) => {
+    const ws = new WebSocket(API.replace(/^http/, "ws") + "/api/agent/connect", { headers });
+    ws.onopen = () => resolve({ ws, ok: true });
+    ws.onerror = () => resolve({ ws, ok: false });
+  });
+}
+const envelope = (deviceId, type, commandId, payload = {}) => JSON.stringify({ message_id: crypto.randomUUID(), protocol_version: 1,
+  device_id: deviceId, command_id: commandId, timestamp: new Date().toISOString(), type, payload });
+
+async function waitStatus(user, id, want, ms = 8000) {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(300)) {
+    const [c] = await json(await rest(user, `commands?id=eq.${id}&select=*`)) ?? [];
+    if (c && want.includes(c.status)) return c;
+  }
+  const [c] = await json(await rest(user, `commands?id=eq.${id}&select=*`)) ?? [];
+  return c;
+}
+
+try {
+  const A = await makeUser("a"), B = await makeUser("b");
+  check("two test users created and signed in", !!A.token && !!B.token);
+
+  check("API rejects requests without session", (await api(null, "/api/pairing-codes", { method: "POST" })).status === 401);
+
+  // Pairing
+  const pc = await json(await api(A, "/api/pairing-codes", { method: "POST" }));
+  check("user A gets a pairing code", /^[A-Z2-9]{8}$/.test(pc?.code ?? ""), JSON.stringify(pc));
+  const pairBody = { code: pc.code.slice(0, 4) + "-" + pc.code.slice(4).toLowerCase(), public_key: spki, device_name: "E2E-PC",
+    os_version: "Windows 11 (simulated)", agent_version: "0.0.0-e2e" };
+  const pr = await api(null, "/api/agent/pair", { method: "POST", body: JSON.stringify(pairBody) });
+  const { device_id: DEV } = await json(pr);
+  check("agent pairs with the code", pr.status === 201 && !!DEV);
+  const again = await api(null, "/api/agent/pair", { method: "POST", body: JSON.stringify(pairBody) });
+  check("pairing code is single-use", again.status === 400);
+
+  const devsA = await json(await rest(A, "devices?select=id,name"));
+  check("device appears for user A (RLS)", devsA?.some((d) => d.id === DEV), JSON.stringify(devsA));
+
+  // Offline command must fail immediately, not queue
+  const off = await json(await api(A, `/api/devices/${DEV}/commands`, { method: "POST", body: JSON.stringify({ operation: "GET_STATUS" }) }));
+  check("command to offline device fails with DEVICE_OFFLINE", off?.status === "FAILED" && off?.error === "DEVICE_OFFLINE", JSON.stringify(off));
+
+  // Connect
+  const bad = await connect({ ...(await handshake(DEV)), "X-Signature": b64(randomBytes(64)) });
+  check("connection with bad signature is rejected", !bad.ok);
+  const h = await handshake(DEV);
+  const { ws, ok } = await connect(h);
+  check("agent connects with signed handshake", ok);
+  const replay = await connect(h);
+  check("replayed handshake (same nonce) is rejected", !replay.ok);
+
+  const inbox = [];
+  let closeCode = null;
+  ws.onclose = (e) => { closeCode = e.code; };
+  ws.onmessage = (e) => {
+    inbox.push(e.data);
+    const m = JSON.parse(e.data);
+    if (m.type !== "COMMAND_REQUEST") return;
+    ws.send(envelope(DEV, "COMMAND_RECEIVED", m.command_id));
+    ws.send(envelope(DEV, "COMMAND_EXECUTING", m.command_id));
+    ws.send(envelope(DEV, "COMMAND_COMPLETED", m.command_id, { result: { simulated: true, operation: m.payload.operation } }));
+  };
+
+  ws.send('{"type":"HEARTBEAT"}');
+  await sleep(500);
+  check("heartbeat gets HEARTBEAT_ACK", inbox.includes('{"type":"HEARTBEAT_ACK"}'));
+
+  ws.send(envelope(DEV, "METRICS_UPDATE", null, { cpu_percent: 12.5, ram_used_bytes: 4e9, ram_total_bytes: 16e9, temperature_c: null }));
+  await sleep(1500);
+  const [st] = await json(await rest(A, `device_status?device_id=eq.${DEV}&select=*`)) ?? [];
+  check("device_status shows online + metrics, temperature null (not 0)",
+    st?.online === true && st?.cpu_percent === 12.5 && st?.temperature_c === null, JSON.stringify(st));
+
+  // Full command lifecycle
+  const c1 = await json(await api(A, `/api/devices/${DEV}/commands`, { method: "POST", body: JSON.stringify({ operation: "GET_STATUS" }) }));
+  check("command is SENT to connected device", c1?.status === "SENT", JSON.stringify(c1));
+  const done = await waitStatus(A, c1.id, ["COMPLETED"]);
+  check("command reaches COMPLETED with agent result and timestamps",
+    done?.status === "COMPLETED" && done.result?.simulated === true && !!done.received_at && !!done.executing_at && !!done.finished_at,
+    JSON.stringify(done));
+
+  const noConfirm = await api(A, `/api/devices/${DEV}/commands`, { method: "POST", body: JSON.stringify({ operation: "SHUTDOWN" }) });
+  check("SHUTDOWN without confirm is rejected", noConfirm.status === 400);
+  check("non-whitelisted operation is rejected", (await api(A, `/api/devices/${DEV}/commands`, { method: "POST",
+    body: JSON.stringify({ operation: "RUN_POWERSHELL" }) })).status === 400);
+
+  const key = { "Idempotency-Key": `e2e-${Date.now()}` };
+  const i1 = await json(await api(A, `/api/devices/${DEV}/commands`, { method: "POST", headers: key, body: JSON.stringify({ operation: "GET_METRICS" }) }));
+  const i2r = await api(A, `/api/devices/${DEV}/commands`, { method: "POST", headers: key, body: JSON.stringify({ operation: "GET_METRICS" }) });
+  const i2 = await json(i2r);
+  check("same Idempotency-Key returns the same order (not resent)", i2r.status === 200 && i1?.id === i2?.id, `${i1?.id} vs ${i2?.id}`);
+
+  // Isolation: user B
+  const bCmd = await api(B, `/api/devices/${DEV}/commands`, { method: "POST", body: JSON.stringify({ operation: "GET_STATUS" }) });
+  check("user B cannot send commands to A's device", bCmd.status === 404);
+  check("user B cannot see A's devices (RLS)", (await json(await rest(B, `devices?id=eq.${DEV}`)))?.length === 0);
+  check("user B cannot see A's commands (RLS)", (await json(await rest(B, `commands?device_id=eq.${DEV}`)))?.length === 0);
+  check("user B cannot see A's device status (RLS)", (await json(await rest(B, `device_status?device_id=eq.${DEV}`)))?.length === 0);
+  const credA = await rest(A, `device_credentials?device_id=eq.${DEV}`);
+  check("even the owner cannot read device credentials", !credA.ok || (await json(credA))?.length === 0);
+  check("user B cannot unlink A's device", (await api(B, `/api/devices/${DEV}`, { method: "DELETE" })).status === 404);
+  const steal = await rest(A, `devices?id=eq.${DEV}`, { method: "PATCH", body: JSON.stringify({ user_id: B.id }) });
+  check("owner cannot reassign device user_id (column privileges)", !steal.ok, String(steal.status));
+  const rename = await rest(A, `devices?id=eq.${DEV}`, { method: "PATCH", body: JSON.stringify({ name: "Salon" }) });
+  check("owner can rename the device", rename.ok, String(rename.status));
+
+  // Revocation
+  check("owner unlinks device", (await api(A, `/api/devices/${DEV}`, { method: "DELETE" })).status === 204);
+  await sleep(1000);
+  check("agent socket is closed with 4001 REVOKED", closeCode === 4001, String(closeCode));
+  check("revoked device cannot reconnect", !(await connect(await handshake(DEV))).ok);
+} catch (e) {
+  fail++; console.error("ERROR", e);
+} finally {
+  for (const id of users) await fetch(`${SB}/auth/v1/admin/users/${id}`, { method: "DELETE", headers: { apikey: SECRET } });
+  console.log(`\n${pass} passed, ${fail} failed (test users deleted: ${users.length})`);
+  process.exit(fail ? 1 : 0);
+}
