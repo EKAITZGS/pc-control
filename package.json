@@ -9,7 +9,8 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc -p apps/api",
-    "check": "npm run typecheck && npm test && npm -w @pc-control/api run check",
+    "check": "npm run typecheck && npm test && npm -w @pc-control/web run build && npm -w @pc-control/api run check",
+    "deploy": "npm -w @pc-control/web run build && npm -w @pc-control/api run deploy",
     "e2e": "node tests/e2e/flow.mjs"
   },
   "devDependencies": {

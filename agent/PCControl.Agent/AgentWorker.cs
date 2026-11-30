@@ -1,0 +1,196 @@
+using System.Net.WebSockets;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace PCControl.Agent;
+
+/// <summary>Keeps one outbound WebSocket to the API: handshake, heartbeat, reconnection with backoff, whitelisted commands.</summary>
+public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifetime app) : BackgroundService
+{
+    const string Heartbeat = "{\"type\":\"HEARTBEAT\"}", HeartbeatAck = "{\"type\":\"HEARTBEAT_ACK\"}";
+    static readonly TimeSpan HeartbeatEvery = TimeSpan.FromSeconds(30), MetricsEvery = TimeSpan.FromSeconds(60);
+    static readonly HashSet<string> Operations = ["SHUTDOWN", "RESTART", "SLEEP", "GET_STATUS", "GET_METRICS", "GET_SYSTEM_INFO"];
+
+    readonly SemaphoreSlim _send = new(1, 1);
+    readonly Queue<Guid> _seenOrder = new();
+    readonly HashSet<Guid> _seen = [];
+    AgentConfig _cfg = null!;
+
+    protected override async Task ExecuteAsync(CancellationToken stop)
+    {
+        var cfg = Identity.LoadConfig();
+        if (cfg is null) { log.LogError("Not paired. Run: PCControl.Agent.exe pair <CODE>"); return; }
+        _cfg = cfg;
+        using var key = Identity.LoadKey();
+
+        var backoff = 1;
+        while (!stop.IsCancellationRequested)
+        {
+            var connectedAt = DateTime.UtcNow;
+            try
+            {
+                if (await RunConnectionAsync(key, stop))
+                {
+                    log.LogError("This PC was unlinked from its account. Identity deleted; pair again to reconnect.");
+                    Identity.Delete();
+                    app.StopApplication(); // clean exit: the service stops instead of retrying with a revoked key
+                    return;
+                }
+            }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { break; }
+            catch (WebSocketException ex) when (ex.Data["status"] is 401)
+            {
+                // Revoked credential or clock skew > 60 s: retrying every minute would only hammer the API.
+                log.LogError("Server rejected this device's identity (401). Check the system clock or pair again. Retrying in 5 min.");
+                backoff = 300;
+            }
+            catch (Exception ex) { log.LogWarning("Connection lost: {Message}", ex.Message); }
+            if (backoff < 300 && DateTime.UtcNow - connectedAt > TimeSpan.FromMinutes(1)) backoff = 1; // was healthy: retry fast
+            var delay = TimeSpan.FromSeconds(backoff + Random.Shared.NextDouble() * backoff);
+            log.LogInformation("Reconnecting in {Seconds:F0}s", delay.TotalSeconds);
+            try { await Task.Delay(delay, stop); } catch (OperationCanceledException) { break; }
+            backoff = backoff >= 300 ? 300 : Math.Min(backoff * 2, 60);
+        }
+    }
+
+    /// <returns>true when the server revoked this device (close code 4001).</returns>
+    async Task<bool> RunConnectionAsync(ECDsa key, CancellationToken stop)
+    {
+        using var ws = new ClientWebSocket();
+        foreach (var (k, v) in Identity.Handshake(_cfg, key)) ws.Options.SetRequestHeader(k, v);
+        ws.Options.KeepAliveInterval = TimeSpan.Zero; // app-level heartbeat below (answered by the DO without waking it)
+        ws.Options.CollectHttpResponseDetails = true;
+        var url = new Uri(_cfg.ApiBase.Replace("https://", "wss://").Replace("http://", "ws://") + "/api/agent/connect");
+        using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        connectTimeout.CancelAfter(TimeSpan.FromSeconds(20));
+        try { await ws.ConnectAsync(url, connectTimeout.Token); }
+        catch (WebSocketException ex) { ex.Data["status"] = (int)ws.HttpStatusCode; throw; }
+        log.LogInformation("Connected to {Url} as {Device}", url, _cfg.DeviceId);
+
+        using var conn = CancellationTokenSource.CreateLinkedTokenSource(stop);
+        var lastAck = DateTime.UtcNow;
+        await SendAsync(ws, Envelope("STATUS_UPDATE", null, Merge(await Machine.MetricsAsync(), new JsonObject { ["system_info"] = Machine.SystemInfo() })), conn.Token);
+
+        var timers = Task.Run(async () =>
+        {
+            var nextMetrics = DateTime.UtcNow + MetricsEvery;
+            while (!conn.IsCancellationRequested)
+            {
+                await Task.Delay(HeartbeatEvery, conn.Token);
+                if (DateTime.UtcNow - lastAck > HeartbeatEvery * 2.5) { log.LogWarning("No heartbeat ack, reconnecting"); ws.Abort(); return; }
+                await SendRawAsync(ws, Heartbeat, conn.Token);
+                if (DateTime.UtcNow >= nextMetrics) { await SendAsync(ws, Envelope("METRICS_UPDATE", null, await Machine.MetricsAsync()), conn.Token); nextMetrics = DateTime.UtcNow + MetricsEvery; }
+            }
+        }, conn.Token);
+
+        try
+        {
+            var buf = new byte[64 * 1024];
+            while (ws.State == WebSocketState.Open)
+            {
+                var text = await ReceiveTextAsync(ws, buf, conn.Token);
+                if (text is null) break;
+                lastAck = DateTime.UtcNow; // any server traffic proves the link is alive
+                if (text == HeartbeatAck) continue;
+                _ = HandleAsync(ws, text, conn.Token); // commands run off the receive loop
+            }
+            log.LogWarning("Server closed the connection: {Status} {Desc}", ws.CloseStatus, ws.CloseStatusDescription);
+            return (int?)ws.CloseStatus == 4001;
+        }
+        finally
+        {
+            conn.Cancel();
+            try { await timers; } catch { /* cancelled */ }
+        }
+    }
+
+    async Task HandleAsync(ClientWebSocket ws, string text, CancellationToken ct)
+    {
+        Guid commandId = Guid.Empty;
+        try
+        {
+            var m = JsonNode.Parse(text)!.AsObject();
+            if ((string?)m["type"] != "COMMAND_REQUEST" || (int?)m["protocol_version"] != 1) return;
+            if (!Guid.TryParse((string?)m["device_id"], out var dev) || dev != _cfg.DeviceId) return;
+            if (!Guid.TryParse((string?)m["command_id"], out commandId)) return;
+            lock (_seen)
+            {
+                if (!_seen.Add(commandId)) return; // duplicate delivery: never execute twice
+                _seenOrder.Enqueue(commandId);
+                if (_seenOrder.Count > 500) _seen.Remove(_seenOrder.Dequeue());
+            }
+            var op = (string?)m["payload"]?["operation"];
+            var expires = DateTimeOffset.TryParse((string?)m["payload"]?["expires_at"], out var e) ? e : DateTimeOffset.MinValue;
+            if (op is null || !Operations.Contains(op)) { await Fail(ws, commandId, "OPERATION_NOT_ALLOWED", ct); return; }
+            if (expires <= DateTimeOffset.UtcNow) { await Fail(ws, commandId, "EXPIRED", ct); return; }
+
+            await SendAsync(ws, Envelope("COMMAND_RECEIVED", commandId, []), ct);
+            await SendAsync(ws, Envelope("COMMAND_EXECUTING", commandId, []), ct);
+            log.LogInformation("Executing {Op} ({Id})", op, commandId);
+
+            JsonObject result;
+            switch (op)
+            {
+                case "GET_STATUS": result = Merge(await Machine.MetricsAsync(), new JsonObject { ["online"] = true }); break;
+                case "GET_METRICS":
+                    result = await Machine.MetricsAsync();
+                    await SendAsync(ws, Envelope("METRICS_UPDATE", null, result.DeepClone().AsObject()), ct);
+                    break;
+                case "GET_SYSTEM_INFO": result = Machine.SystemInfo(); break;
+                default:
+                    // Power ops: report acceptance first; the connection dies with the machine.
+                    await SendAsync(ws, Envelope("COMMAND_COMPLETED", commandId, new JsonObject { ["result"] = new JsonObject { ["accepted"] = true } }), ct);
+                    await Task.Delay(1500, ct);
+                    if (op == "SHUTDOWN") Machine.Shutdown(); else if (op == "RESTART") Machine.Restart(); else Machine.Sleep();
+                    return;
+            }
+            await SendAsync(ws, Envelope("COMMAND_COMPLETED", commandId, new JsonObject { ["result"] = result }), ct);
+        }
+        catch (Exception ex) when (commandId != Guid.Empty && !ct.IsCancellationRequested)
+        {
+            log.LogError(ex, "Command {Id} failed", commandId);
+            try { await Fail(ws, commandId, ex.Message.Length > 200 ? ex.Message[..200] : ex.Message, ct); } catch { /* link gone */ }
+        }
+        catch (Exception ex) { log.LogWarning("Ignored bad server message: {Message}", ex.Message); }
+    }
+
+    Task Fail(ClientWebSocket ws, Guid id, string error, CancellationToken ct) =>
+        SendAsync(ws, Envelope("COMMAND_FAILED", id, new JsonObject { ["error"] = error }), ct);
+
+    string Envelope(string type, Guid? commandId, JsonObject payload) => new JsonObject
+    {
+        ["message_id"] = Guid.NewGuid().ToString(),
+        ["protocol_version"] = 1,
+        ["device_id"] = _cfg.DeviceId.ToString(),
+        ["command_id"] = commandId?.ToString(),
+        ["timestamp"] = DateTimeOffset.UtcNow.ToString("O"),
+        ["type"] = type,
+        ["payload"] = payload,
+    }.ToJsonString();
+
+    static JsonObject Merge(JsonObject a, JsonObject b) { foreach (var (k, v) in b) a[k] = v?.DeepClone(); return a; }
+
+    Task SendAsync(ClientWebSocket ws, string json, CancellationToken ct) => SendRawAsync(ws, json, ct);
+
+    async Task SendRawAsync(ClientWebSocket ws, string text, CancellationToken ct)
+    {
+        await _send.WaitAsync(ct); // ClientWebSocket allows one send at a time
+        try { await ws.SendAsync(Encoding.UTF8.GetBytes(text), WebSocketMessageType.Text, true, ct); }
+        finally { _send.Release(); }
+    }
+
+    static async Task<string?> ReceiveTextAsync(ClientWebSocket ws, byte[] buf, CancellationToken ct)
+    {
+        using var ms = new MemoryStream();
+        while (true)
+        {
+            var r = await ws.ReceiveAsync(buf, ct);
+            if (r.MessageType == WebSocketMessageType.Close) return null;
+            ms.Write(buf, 0, r.Count);
+            if (ms.Length > 256 * 1024) throw new InvalidDataException("Message too large");
+            if (r.EndOfMessage) return Encoding.UTF8.GetString(ms.ToArray());
+        }
+    }
+}
