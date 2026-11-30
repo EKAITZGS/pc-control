@@ -1,0 +1,103 @@
+// PC CONTROL protocol v1 — shared by the Worker, the web app and (mirrored in C#) the Windows agent.
+// See docs/ARCHITECTURE.md#protocolo-v1.
+
+export const PROTOCOL_VERSION = 1;
+export const AUTH_CONTEXT = "PCCONTROL-AUTH-v1";
+export const AUTH_MAX_SKEW_MS = 60_000;
+export const COMMAND_TTL_MS = 60_000;
+
+// Exact strings so the Durable Object can auto-respond without waking up.
+export const HEARTBEAT = '{"type":"HEARTBEAT"}';
+export const HEARTBEAT_ACK = '{"type":"HEARTBEAT_ACK"}';
+
+export const OPERATIONS = ["SHUTDOWN", "RESTART", "SLEEP", "GET_STATUS", "GET_METRICS", "GET_SYSTEM_INFO"] as const;
+export type Operation = (typeof OPERATIONS)[number];
+export const CONFIRM_REQUIRED: readonly Operation[] = ["SHUTDOWN", "RESTART"];
+
+export type CommandStatus = "PENDING" | "SENT" | "RECEIVED" | "EXECUTING" | "COMPLETED" | "FAILED" | "EXPIRED";
+
+export const AGENT_MESSAGE_TYPES = [
+  "COMMAND_RECEIVED", "COMMAND_EXECUTING", "COMMAND_COMPLETED", "COMMAND_FAILED", "STATUS_UPDATE", "METRICS_UPDATE",
+] as const;
+export type AgentMessageType = (typeof AGENT_MESSAGE_TYPES)[number];
+
+export interface Envelope<T extends string = string, P = Record<string, unknown>> {
+  message_id: string;
+  protocol_version: number;
+  device_id: string;
+  command_id: string | null;
+  timestamp: string;
+  type: T;
+  payload: P;
+}
+
+export interface Metrics {
+  cpu_percent: number | null;
+  ram_used_bytes: number | null;
+  ram_total_bytes: number | null;
+  temperature_c: number | null; // null = sensor not available, never 0
+  uptime_seconds: number | null;
+  disks: { name: string; total_bytes: number; free_bytes: number }[] | null;
+}
+
+export type CommandRequest = Envelope<"COMMAND_REQUEST", { operation: Operation; expires_at: string }>;
+
+/** Status transitions an agent message may perform, and which current states it may advance from. */
+export const TRANSITIONS: Record<string, { to: CommandStatus; from: CommandStatus[]; stamp: string }> = {
+  COMMAND_RECEIVED: { to: "RECEIVED", from: ["PENDING", "SENT"], stamp: "received_at" },
+  COMMAND_EXECUTING: { to: "EXECUTING", from: ["PENDING", "SENT", "RECEIVED"], stamp: "executing_at" },
+  COMMAND_COMPLETED: { to: "COMPLETED", from: ["PENDING", "SENT", "RECEIVED", "EXECUTING"], stamp: "finished_at" },
+  COMMAND_FAILED: { to: "FAILED", from: ["PENDING", "SENT", "RECEIVED", "EXECUTING"], stamp: "finished_at" },
+};
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const isUuid = (v: unknown): v is string => typeof v === "string" && UUID.test(v);
+export const isOperation = (v: unknown): v is Operation => OPERATIONS.includes(v as Operation);
+
+const isObj = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
+const numOrNull = (v: unknown, min = 0, max = Number.MAX_SAFE_INTEGER) =>
+  v === null || (typeof v === "number" && Number.isFinite(v) && v >= min && v <= max);
+
+export function authPayload(deviceId: string, timestampMs: string, nonce: string): string {
+  return `${AUTH_CONTEXT}\n${deviceId}\n${timestampMs}\n${nonce}`;
+}
+
+export type ValidationResult = { ok: true; msg: Envelope<AgentMessageType> } | { ok: false; error: string };
+
+/** Validates a message received from an agent. `deviceId` is the authenticated socket's device. */
+export function validateAgentMessage(raw: string, deviceId: string, now = Date.now()): ValidationResult {
+  if (raw.length > 64 * 1024) return { ok: false, error: "TOO_LARGE" };
+  let m: unknown;
+  try { m = JSON.parse(raw); } catch { return { ok: false, error: "INVALID_JSON" }; }
+  if (!isObj(m)) return { ok: false, error: "NOT_OBJECT" };
+  if (m.protocol_version !== PROTOCOL_VERSION) return { ok: false, error: "UNSUPPORTED_VERSION" };
+  if (!isUuid(m.message_id)) return { ok: false, error: "BAD_MESSAGE_ID" };
+  if (m.device_id !== deviceId) return { ok: false, error: "DEVICE_MISMATCH" };
+  if (!AGENT_MESSAGE_TYPES.includes(m.type as AgentMessageType)) return { ok: false, error: "UNKNOWN_TYPE" };
+  const ts = typeof m.timestamp === "string" ? Date.parse(m.timestamp) : NaN;
+  if (!Number.isFinite(ts) || Math.abs(now - ts) > 5 * 60_000) return { ok: false, error: "STALE_TIMESTAMP" };
+  if (!isObj(m.payload)) return { ok: false, error: "BAD_PAYLOAD" };
+
+  const type = m.type as AgentMessageType;
+  const p = m.payload;
+  if (type.startsWith("COMMAND_")) {
+    if (!isUuid(m.command_id)) return { ok: false, error: "BAD_COMMAND_ID" };
+    if (type === "COMMAND_FAILED" && (typeof p.error !== "string" || p.error.length > 500))
+      return { ok: false, error: "BAD_PAYLOAD" };
+  } else {
+    const ok = numOrNull(p.cpu_percent ?? null, 0, 100) && numOrNull(p.ram_used_bytes ?? null)
+      && numOrNull(p.ram_total_bytes ?? null) && numOrNull(p.temperature_c ?? null, -50, 150)
+      && numOrNull(p.uptime_seconds ?? null) && (p.disks == null || Array.isArray(p.disks))
+      && (p.system_info == null || isObj(p.system_info));
+    if (!ok) return { ok: false, error: "BAD_PAYLOAD" };
+  }
+  return { ok: true, msg: m as unknown as Envelope<AgentMessageType> };
+}
+
+export function commandRequest(deviceId: string, commandId: string, operation: Operation, expiresAt: string): CommandRequest {
+  return {
+    message_id: crypto.randomUUID(), protocol_version: PROTOCOL_VERSION, device_id: deviceId,
+    command_id: commandId, timestamp: new Date().toISOString(), type: "COMMAND_REQUEST",
+    payload: { operation, expires_at: expiresAt },
+  };
+}

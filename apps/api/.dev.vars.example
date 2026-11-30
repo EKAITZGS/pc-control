@@ -1,0 +1,2 @@
+# Copy to apps/api/.dev.vars (gitignored). Supabase → Project Settings → API Keys → "Secret keys".
+SUPABASE_SECRET_KEY=sb_secret_REPLACE_ME

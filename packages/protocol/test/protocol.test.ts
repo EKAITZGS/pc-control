@@ -1,0 +1,33 @@
+import { describe, expect, it } from "vitest";
+import { validateAgentMessage, isOperation } from "../src/index";
+
+const DEV = "11111111-1111-4111-8111-111111111111";
+const msg = (over: Record<string, unknown> = {}) => JSON.stringify({
+  message_id: crypto.randomUUID(), protocol_version: 1, device_id: DEV, command_id: crypto.randomUUID(),
+  timestamp: new Date().toISOString(), type: "COMMAND_COMPLETED", payload: {}, ...over,
+});
+
+describe("validateAgentMessage", () => {
+  it("accepts a valid command ack", () => expect(validateAgentMessage(msg(), DEV).ok).toBe(true));
+  it("rejects messages for another device", () =>
+    expect(validateAgentMessage(msg({ device_id: crypto.randomUUID() }), DEV)).toEqual({ ok: false, error: "DEVICE_MISMATCH" }));
+  it("rejects stale timestamps (replay window)", () =>
+    expect(validateAgentMessage(msg({ timestamp: new Date(Date.now() - 10 * 60_000).toISOString() }), DEV))
+      .toEqual({ ok: false, error: "STALE_TIMESTAMP" }));
+  it("rejects unknown types (no arbitrary operations)", () =>
+    expect(validateAgentMessage(msg({ type: "RUN_POWERSHELL" }), DEV)).toEqual({ ok: false, error: "UNKNOWN_TYPE" }));
+  it("rejects wrong protocol version", () =>
+    expect(validateAgentMessage(msg({ protocol_version: 2 }), DEV)).toEqual({ ok: false, error: "UNSUPPORTED_VERSION" }));
+  it("rejects bad JSON", () => expect(validateAgentMessage("{", DEV)).toEqual({ ok: false, error: "INVALID_JSON" }));
+  it("requires command_id on command messages", () =>
+    expect(validateAgentMessage(msg({ command_id: null }), DEV)).toEqual({ ok: false, error: "BAD_COMMAND_ID" }));
+  it("accepts metrics with unavailable (null) sensors", () =>
+    expect(validateAgentMessage(msg({ type: "METRICS_UPDATE", command_id: null,
+      payload: { cpu_percent: 0, temperature_c: null, ram_used_bytes: 1, ram_total_bytes: 2 } }), DEV).ok).toBe(true));
+  it("rejects out-of-range metrics", () =>
+    expect(validateAgentMessage(msg({ type: "METRICS_UPDATE", payload: { cpu_percent: 140 } }), DEV).ok).toBe(false));
+  it("whitelists operations", () => {
+    expect(isOperation("SHUTDOWN")).toBe(true);
+    expect(isOperation("FORMAT_C")).toBe(false);
+  });
+});
