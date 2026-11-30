@@ -49,3 +49,10 @@
 2. Instalador `.exe` con interfaz (hoy: exe + comandos en terminal de administrador) y firma de código (no hay certificado; Windows SmartScreen avisará).
 3. Iconos PNG para iOS (hoy solo SVG: Android/escritorio instalan bien; iOS usa una captura).
 4. Fase 5-8: histórico de métricas, temperatura (LibreHardwareMonitor), automatizaciones, Wake-on-LAN con gateway, MFA obligatorio para apagar, actualizaciones firmadas del agente, entornos staging/producción.
+
+### 2026-11-30 — Agente 0.3.0 (iconos, temperaturas, logo)
+- Hecho y probado en el PC real: el servicio (SYSTEM) informa la GPU a 48 °C con agente 0.3.0; la CPU sale `null` (Ryzen: LibreHardwareMonitor necesita el controlador PawnIO, no instalado). E2E en producción 28/28, unitarias 29/29.
+- iCUE no expone sus sensores a programas externos (su SDK es de luces/dispositivos): no se leen las temperaturas de Corsair.
+- CPU: media desde la lectura anterior (antes 500 ms por minuto, perdía los picos).
+- Iconos de apps abiertas (PNG 32 px en LIST_APPS); mensajes del agente hasta 256 KB.
+- Iconos PNG del logo (iPhone 180, manifest 192/512, favicon) y `app.ico` del agente → punto 3 de Pendiente resuelto. Sin probar en el iPhone (hay que reinstalar la app de inicio para que iOS coja el icono).
