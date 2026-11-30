@@ -20,7 +20,14 @@
 - **Agente Windows** (`agent/PCControl.Agent`, .NET 10, un solo exe autocontenido): servicio de Windows (`install` / `uninstall` / `pair` / `status`), clave privada con DPAPI + ACL SYSTEM/Administradores, heartbeat, reconexión con backoff, lista blanca de operaciones, métricas reales (CPU, RAM, discos, uptime; temperatura = `null`), se detiene y borra su identidad si lo desvinculan. Logs en el Visor de eventos de Windows (rotación gestionada por Windows).
 - **Web/PWA** (`apps/web`, React + Vite): registro, login, recuperación de contraseña, lista de PCs con estado en tiempo real, añadir PC con código, apagar/reiniciar/suspender/actualizar con confirmación, historial, desvincular, aviso de «sin Internet», manifest y service worker.
 
+- **Rediseño (v0.2)** según el diseño elegido por el usuario: bienvenida, dashboard, dispositivos, ficha de PC, monitorización con gráficas (Ahora / 1 h / 6 h / 24 h / 7 d), automatizaciones (apagar en X minutos, a una hora diaria, semanal; activar/desactivar/eliminar), perfil, vincular PC; barra inferior en móvil y lateral en escritorio. «Últimas operaciones» eliminado a petición del usuario.
+- **Monitorización**: histórico en el SQLite del Durable Object (1 muestra/min 24 h + media horaria 30 días, se purga solo). `null` = sensor no disponible.
+- **Automatizaciones**: tabla `schedules` (RLS), Cron Trigger cada minuto con reclamación atómica, zona horaria IANA con cambio de horario (tests), ejecuciones con más de 10 min de retraso se omiten (nunca un apagado tardío), si el PC está desconectado la orden falla y queda registrada.
+
 ### Pruebas realizadas
+| Rediseño revisado en local con datos de demo (móvil 375×812 y escritorio 1280×800): dashboard, ficha, botón Estado → toast, monitorización, automatizaciones | ✅ |
+| Cron local: automatización a +35 s → orden SLEEP entregada al PC simulado, automatización desactivada (una vez) | ✅ |
+| Unit: 26/26 (incluye 8 de zona horaria / cambio de horario) · E2E producción 28/28 tras el despliegue · tu PC reconectó solo tras el despliegue | ✅ |
 | Prueba | Resultado |
 |---|---|
 | Unit (Vitest): validador del protocolo, firma ECDSA, códigos | ✅ 18/18 |

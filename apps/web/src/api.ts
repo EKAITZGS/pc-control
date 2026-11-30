@@ -5,18 +5,24 @@ const SUPABASE_URL = "https://pwpivkgtgcrtkgzukitj.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_7QyrKhHy0vlplyG_2MSyBw_Mc6aarxJ";
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+export const AGENT_DOWNLOAD = "https://github.com/EKAITZGS/pc-control/releases/latest";
 
 export type Device = { id: string; name: string; os_version: string | null; created_at: string };
 export type Status = {
   device_id: string; online: boolean; last_seen_at: string | null; cpu_percent: number | null;
   ram_used_bytes: number | null; ram_total_bytes: number | null; temperature_c: number | null;
   uptime_seconds: number | null; disks: { name: string; total_bytes: number; free_bytes: number }[] | null;
-  system_info: Record<string, unknown> | null;
+  system_info: { os?: string; cpu_model?: string; sleep_supported?: boolean } | null;
 };
 export type Command = {
-  id: string; device_id: string; operation: string; status: string; created_at: string;
-  finished_at: string | null; error: string | null; result: Record<string, unknown> | null;
+  id: string; device_id: string; operation: string; status: string; created_at: string; error: string | null;
 };
+export type Schedule = {
+  id: string; device_id: string; operation: "SHUTDOWN" | "RESTART" | "SLEEP"; kind: "once" | "weekly";
+  time_of_day: string | null; days: number[] | null; timezone: string; next_run_at: string | null;
+  enabled: boolean; last_run_at: string | null; last_status: string | null; created_at: string;
+};
+export type MetricPoint = { ts: number; cpu: number | null; ram: number | null; temp: number | null; disk: number | null };
 
 /** Calls the PC CONTROL API (same origin) with the current session. Throws with the API error code. */
 export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -29,3 +35,57 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
   if (!res.ok) throw new Error(body?.error ?? `HTTP ${res.status}`);
   return body as T;
 }
+
+// ---------- formatting (es-ES) ----------
+export const OP_LABEL: Record<string, string> = {
+  SHUTDOWN: "Apagar", RESTART: "Reiniciar", SLEEP: "Suspender", GET_STATUS: "Estado", GET_METRICS: "Métricas", GET_SYSTEM_INFO: "Información",
+};
+const ERRORS: Record<string, string> = {
+  DEVICE_OFFLINE: "El ordenador no está conectado", TIMEOUT: "El ordenador no respondió a tiempo", RATE_LIMITED: "Demasiadas peticiones, espera un minuto",
+  DEVICE_LIMIT: "Has llegado al límite de ordenadores de tu plan", SLEEP_NOT_SUPPORTED: "Este equipo no admite suspensión",
+  SCHEDULE_LIMIT: "Has llegado al máximo de 20 automatizaciones", SCHEDULE_IN_PAST: "Esa hora ya ha pasado, crea una nueva",
+  INVALID_TIME: "Hora no válida", EXPIRED: "La orden caducó", DEVICE_UNLINKED: "El ordenador se desvinculó",
+};
+export const errText = (e: string | null | undefined) => (e ? ERRORS[e] ?? e : "");
+export const DAY_SHORT = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
+const DAY_LONG = ["Domingos", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábados"];
+
+const nf1 = new Intl.NumberFormat("es-ES", { maximumFractionDigits: 1 });
+export const gb = (b: number | null | undefined) => (b == null ? "—" : `${nf1.format(b / 1024 ** 3)} GB`);
+export const pct = (v: number | null | undefined) => (v == null ? "—" : `${Math.round(v)}%`);
+export const hhmm = (t: string | null) => (t ?? "").slice(0, 5);
+
+export function ago(iso: string | null) {
+  if (!iso) return "nunca";
+  const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);
+  if (s < 60) return "hace un momento";
+  if (s < 3600) return `hace ${Math.floor(s / 60)} min`;
+  if (s < 86400) return `hace ${Math.floor(s / 3600)} h`;
+  return new Date(iso).toLocaleDateString("es-ES", { day: "numeric", month: "short" });
+}
+
+export function when(iso: string) {
+  const d = new Date(iso), today = new Date();
+  const tomorrow = new Date(today); tomorrow.setDate(today.getDate() + 1);
+  const time = d.toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" });
+  if (d.toDateString() === today.toDateString()) return `hoy a las ${time}`;
+  if (d.toDateString() === tomorrow.toDateString()) return `mañana a las ${time}`;
+  return `${d.toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short" })}, ${time}`;
+}
+
+export function scheduleText(s: Schedule) {
+  if (s.kind === "once") return s.next_run_at ? `Una vez · ${when(s.next_run_at)}` : "Una vez · ya ejecutada";
+  const d = [...(s.days ?? [])].sort();
+  const days = d.length === 7 ? "Cada día" : d.join() === "1,2,3,4,5" ? "Lunes a viernes" : d.join() === "0,6" ? "Fines de semana"
+    : d.length === 1 ? DAY_LONG[d[0]] : d.map((x) => DAY_SHORT[x]).join(", ");
+  return `${days} a las ${hhmm(s.time_of_day)}`;
+}
+
+export function diskTotals(s?: Status) {
+  const d = s?.disks;
+  if (!d?.length) return null;
+  const total = d.reduce((a, x) => a + x.total_bytes, 0), free = d.reduce((a, x) => a + x.free_bytes, 0);
+  return { total, used: total - free, free, pct: total ? ((total - free) / total) * 100 : 0 };
+}
+export const ramPct = (s?: Status) => (s?.ram_total_bytes ? ((s.ram_used_bytes ?? 0) / s.ram_total_bytes) * 100 : null);
+export const osShort = (d: Device, s?: Status) => (s?.system_info?.os ?? d.os_version ?? "Windows").replace(/\s*\(build.*\)/, "").replace(/ (Professional|Pro)\b.*/, " Pro");

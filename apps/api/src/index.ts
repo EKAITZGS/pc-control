@@ -1,7 +1,8 @@
 import { COMMAND_TTL_MS, CONFIRM_REQUIRED, isOperation, isUuid } from "@pc-control/protocol";
 import { isValidPublicKey, newPairingCode, normalizePairingCode, sha256Hex, verifyAgentSignature, verifyUser } from "./auth";
 import { DeviceHub } from "./device-hub";
-import { db, type SupabaseEnv } from "./supabase";
+import { isTimeZone, nextWeeklyRun } from "./schedule";
+import { db, patch, type SupabaseEnv } from "./supabase";
 
 export { DeviceHub };
 
@@ -19,7 +20,7 @@ export default {
     const cors = {
       "Access-Control-Allow-Origin": env.ALLOWED_ORIGIN,
       "Access-Control-Allow-Headers": "Authorization, Content-Type, Idempotency-Key",
-      "Access-Control-Allow-Methods": "GET, POST, DELETE, OPTIONS",
+      "Access-Control-Allow-Methods": "GET, POST, PATCH, DELETE, OPTIONS",
       Vary: "Origin",
     };
     if (req.method === "OPTIONS") return new Response(null, { status: 204, headers: cors });
@@ -33,6 +34,11 @@ export default {
       console.error(e);
       return Response.json({ error: "INTERNAL" }, { status: 500, headers: cors });
     }
+  },
+
+  // Cron Trigger (every minute): runs due automations server-side, whether or not the phone is open.
+  async scheduled(_event, env, ctx) {
+    ctx.waitUntil(runDueSchedules(env));
   },
 } satisfies ExportedHandler<Env>;
 
@@ -103,9 +109,44 @@ async function route(req: Request, env: Env): Promise<Response> {
     return Response.json({ code, expires_at }, { status: 201 });
   }
 
-  const m = pathname.match(/^\/api\/devices\/([^/]+)(\/commands)?$/);
+  if (pathname === "/api/schedules" && req.method === "POST") return createSchedule(env, userId, (await req.json().catch(() => null)) as Record<string, unknown> | null);
+  const sm = pathname.match(/^\/api\/schedules\/([^/]+)$/);
+  if (sm && req.method === "PATCH") {
+    // Toggle on/off. Turning a weekly one back on recomputes its next run; a past one-off cannot be re-enabled.
+    const enabled = ((await req.json().catch(() => null)) as { enabled?: unknown } | null)?.enabled;
+    if (!isUuid(sm[1]) || typeof enabled !== "boolean") return err(400, "INVALID_REQUEST");
+    const cur = await db(env, `schedules?id=eq.${sm[1]}&user_id=eq.${userId}&select=*`);
+    const [s] = cur.ok ? ((await cur.json()) as (ScheduleRow & { next_run_at: string | null })[]) : [];
+    if (!s) return err(404, "NOT_FOUND");
+    let next: string | null = null;
+    if (enabled) {
+      if (s.kind === "weekly") next = nextWeeklyRun(s.time_of_day!, s.days!, s.timezone, new Date())!.toISOString();
+      else if (s.next_run_at && Date.parse(s.next_run_at) > Date.now()) next = s.next_run_at;
+      else return err(400, "SCHEDULE_IN_PAST");
+    }
+    const res = await db(env, `schedules?id=eq.${s.id}&user_id=eq.${userId}`, {
+      method: "PATCH", headers: { Prefer: "return=representation" },
+      body: JSON.stringify(enabled ? { enabled, next_run_at: next } : { enabled }),
+    });
+    if (!res.ok) throw new Error(`schedule update failed: ${res.status} ${await res.text()}`);
+    return Response.json(((await res.json()) as unknown[])[0]);
+  }
+  if (sm && req.method === "DELETE") {
+    if (!isUuid(sm[1])) return err(404, "NOT_FOUND");
+    const res = await db(env, `schedules?id=eq.${sm[1]}&user_id=eq.${userId}`, { method: "DELETE", headers: { Prefer: "return=representation" } });
+    if (!res.ok) throw new Error(`schedule delete failed: ${res.status} ${await res.text()}`);
+    return ((await res.json()) as unknown[]).length ? new Response(null, { status: 204 }) : err(404, "NOT_FOUND");
+  }
+
+  const m = pathname.match(/^\/api\/devices\/([^/]+)(\/commands|\/metrics)?$/);
   if (!m || !isUuid(m[1])) return err(404, "NOT_FOUND");
   const deviceId = m[1];
+
+  if (m[2] === "/metrics" && req.method === "GET") {
+    if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
+    const range = new URL(req.url).searchParams.get("range");
+    return hub(env, deviceId).fetch(`https://hub/metrics?range=${["15m", "1h", "6h", "24h", "7d", "30d"].includes(range ?? "") ? range : "1h"}`);
+  }
 
   if (!m[2] && req.method === "DELETE") {
     const res = await db(env, "rpc/unlink_device", {
@@ -117,37 +158,105 @@ async function route(req: Request, env: Env): Promise<Response> {
     return new Response(null, { status: 204 });
   }
 
-  if (m[2] && req.method === "POST") {
+  if (m[2] === "/commands" && req.method === "POST") {
     const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     const operation = b?.operation;
     if (!isOperation(operation)) return err(400, "INVALID_OPERATION");
     if (CONFIRM_REQUIRED.includes(operation) && b?.confirm !== true) return err(400, "CONFIRMATION_REQUIRED");
     const idem = req.headers.get("Idempotency-Key");
     if (idem !== null && !/^[\w-]{8,64}$/.test(idem)) return err(400, "INVALID_IDEMPOTENCY_KEY");
-
-    // Ownership check: the secret key bypasses RLS, so this filter is the authorization.
-    const own = await db(env, `devices?id=eq.${deviceId}&user_id=eq.${userId}&revoked_at=is.null&select=id`);
-    if (!own.ok || !((await own.json()) as unknown[]).length) return err(404, "NOT_FOUND");
-
-    const ins = await db(env, "commands", {
-      method: "POST", headers: { Prefer: "return=representation" },
-      body: JSON.stringify({
-        user_id: userId, device_id: deviceId, operation, client_request_id: idem,
-        expires_at: new Date(Date.now() + COMMAND_TTL_MS).toISOString(),
-      }),
-    });
-    if (ins.status === 409 && idem) {
-      // Same Idempotency-Key: return the existing order, never resend it.
-      const prev = await db(env, `commands?user_id=eq.${userId}&client_request_id=eq.${encodeURIComponent(idem)}`);
-      return Response.json(((await prev.json()) as unknown[])[0], { status: 200 });
-    }
-    if (!ins.ok) throw new Error(`command insert failed: ${ins.status} ${await ins.text()}`);
-    const [cmd] = (await ins.json()) as { id: string; device_id: string; operation: string; expires_at: string }[];
-    const sent = (await (await hub(env, deviceId).fetch("https://hub/command", {
-      method: "POST", body: JSON.stringify(cmd),
-    })).json()) as object;
-    return Response.json({ ...cmd, ...sent }, { status: 202 });
+    return createCommand(env, userId, deviceId, operation, { idem });
   }
 
   return err(405, "METHOD_NOT_ALLOWED");
+}
+
+// Ownership check: the secret key bypasses RLS, so this filter is the authorization.
+async function ownsDevice(env: Env, userId: string, deviceId: string): Promise<boolean> {
+  const own = await db(env, `devices?id=eq.${deviceId}&user_id=eq.${userId}&revoked_at=is.null&select=id`);
+  return own.ok && ((await own.json()) as unknown[]).length > 0;
+}
+
+/** Records the order, hands it to the device's Durable Object, returns the order with its new status. */
+async function createCommand(env: Env, userId: string, deviceId: string, operation: string,
+  opts: { idem?: string | null; scheduleId?: string }): Promise<Response> {
+  if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
+  const ins = await db(env, "commands", {
+    method: "POST", headers: { Prefer: "return=representation" },
+    body: JSON.stringify({
+      user_id: userId, device_id: deviceId, operation, client_request_id: opts.idem ?? null, schedule_id: opts.scheduleId ?? null,
+      expires_at: new Date(Date.now() + COMMAND_TTL_MS).toISOString(),
+    }),
+  });
+  if (ins.status === 409 && opts.idem) {
+    // Same Idempotency-Key: return the existing order, never resend it.
+    const prev = await db(env, `commands?user_id=eq.${userId}&client_request_id=eq.${encodeURIComponent(opts.idem)}`);
+    return Response.json(((await prev.json()) as unknown[])[0], { status: 200 });
+  }
+  if (!ins.ok) throw new Error(`command insert failed: ${ins.status} ${await ins.text()}`);
+  const [cmd] = (await ins.json()) as { id: string; device_id: string; operation: string; expires_at: string }[];
+  const sent = (await (await hub(env, deviceId).fetch("https://hub/command", {
+    method: "POST", body: JSON.stringify(cmd),
+  })).json()) as object;
+  return Response.json({ ...cmd, ...sent }, { status: 202 });
+}
+
+const SCHEDULE_OPS = ["SHUTDOWN", "RESTART", "SLEEP"];
+const MAX_SCHEDULES_PER_USER = 20;
+
+async function createSchedule(env: Env, userId: string, b: Record<string, unknown> | null): Promise<Response> {
+  const deviceId = b?.device_id, operation = b?.operation, kind = b?.kind;
+  if (!isUuid(deviceId) || typeof operation !== "string" || !SCHEDULE_OPS.includes(operation)) return err(400, "INVALID_REQUEST");
+  const tz = b?.timezone ?? "Europe/Madrid";
+  if (!isTimeZone(tz)) return err(400, "INVALID_TIMEZONE");
+
+  const row: Record<string, unknown> = { user_id: userId, device_id: deviceId, operation, kind, timezone: tz };
+  if (kind === "once") {
+    const at = typeof b?.run_at === "string" ? Date.parse(b.run_at) : NaN;
+    if (!Number.isFinite(at) || at < Date.now() + 30_000 || at > Date.now() + 366 * 86_400_000) return err(400, "INVALID_TIME");
+    row.next_run_at = new Date(at).toISOString();
+  } else if (kind === "weekly") {
+    const time = b?.time, days = b?.days;
+    if (typeof time !== "string" || !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) return err(400, "INVALID_TIME");
+    if (!Array.isArray(days) || !days.length || days.some((d) => !Number.isInteger(d) || d < 0 || d > 6)) return err(400, "INVALID_DAYS");
+    const uniq = [...new Set(days as number[])].sort();
+    Object.assign(row, { time_of_day: time, days: uniq, next_run_at: nextWeeklyRun(time, uniq, tz, new Date())!.toISOString() });
+  } else return err(400, "INVALID_KIND");
+
+  if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
+  const count = await db(env, `schedules?user_id=eq.${userId}&select=id`, { headers: { Prefer: "count=exact", Range: "0-0" } });
+  if (Number(count.headers.get("Content-Range")?.split("/")[1] ?? 0) >= MAX_SCHEDULES_PER_USER) return err(403, "SCHEDULE_LIMIT");
+
+  const ins = await db(env, "schedules", { method: "POST", headers: { Prefer: "return=representation" }, body: JSON.stringify(row) });
+  if (!ins.ok) throw new Error(`schedule insert failed: ${ins.status} ${await ins.text()}`);
+  return Response.json(((await ins.json()) as unknown[])[0], { status: 201 });
+}
+
+type ScheduleRow = { id: string; user_id: string; device_id: string; operation: string; kind: string;
+  time_of_day: string | null; days: number[] | null; timezone: string; next_run_at: string };
+
+async function runDueSchedules(env: Env) {
+  const now = new Date();
+  const res = await db(env, `schedules?enabled=eq.true&next_run_at=lte.${now.toISOString()}&select=*&order=next_run_at&limit=50`);
+  if (!res.ok) return console.error("schedules query failed", res.status, await res.text());
+  for (const s of (await res.json()) as ScheduleRow[]) {
+    try {
+      const next = s.kind === "weekly" ? nextWeeklyRun(s.time_of_day!, s.days!, s.timezone, now) : null;
+      // Claim by compare-and-set on next_run_at, so overlapping cron runs never execute it twice.
+      const claim = await db(env, `schedules?id=eq.${s.id}&next_run_at=eq.${encodeURIComponent(s.next_run_at)}`, {
+        method: "PATCH", headers: { Prefer: "return=representation" },
+        body: JSON.stringify({ next_run_at: next?.toISOString() ?? null, enabled: next !== null, last_run_at: now.toISOString() }),
+      });
+      if (!claim.ok || !((await claim.json()) as unknown[]).length) continue;
+      // A run missed by more than 10 min (outage) is skipped, never executed late: a late shutdown could surprise the user.
+      if (now.getTime() - Date.parse(s.next_run_at) > 10 * 60_000) {
+        await patch(env, `schedules?id=eq.${s.id}`, { last_status: "SKIPPED_LATE" });
+        continue;
+      }
+      const out = (await (await createCommand(env, s.user_id, s.device_id, s.operation, { scheduleId: s.id })).json()) as { status?: string; error?: string };
+      await patch(env, `schedules?id=eq.${s.id}`, { last_status: out.error ? `FAILED: ${out.error}` : out.status ?? "UNKNOWN" });
+    } catch (e) {
+      console.error("schedule run failed", s.id, e);
+    }
+  }
 }

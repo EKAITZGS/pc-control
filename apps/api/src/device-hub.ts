@@ -13,12 +13,52 @@ export class DeviceHub extends DurableObject<SupabaseEnv> {
     // Answered by the runtime without waking the object.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(HEARTBEAT, HEARTBEAT_ACK));
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS nonces (nonce TEXT PRIMARY KEY, ts INTEGER NOT NULL)");
+    // Metric history lives here, not in Postgres: 1 row/min for 24 h + 1 averaged row/hour for 30 days, self-pruning.
+    for (const t of ["metrics_min", "metrics_hour"])
+      ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${t} (ts INTEGER PRIMARY KEY, n INTEGER NOT NULL DEFAULT 1,
+        cpu REAL, ram REAL, temp REAL, disk REAL)`);
+  }
+
+  /** Stores one sample per minute and folds it into the hourly average. Percentages; null = not available. */
+  private recordMetrics(p: Record<string, unknown>) {
+    const num = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+    const cpu = num(p.cpu_percent), used = num(p.ram_used_bytes), total = num(p.ram_total_bytes);
+    const ram = used !== null && total ? (used / total) * 100 : null;
+    const disks = Array.isArray(p.disks) ? (p.disks as { total_bytes: number; free_bytes: number }[]) : null;
+    const dTotal = disks?.reduce((a, d) => a + d.total_bytes, 0) ?? 0;
+    const disk = disks && dTotal ? ((dTotal - disks.reduce((a, d) => a + d.free_bytes, 0)) / dTotal) * 100 : null;
+    const temp = num(p.temperature_c);
+    const now = Date.now(), sql = this.ctx.storage.sql;
+    sql.exec("INSERT OR REPLACE INTO metrics_min (ts, cpu, ram, temp, disk) VALUES (?, ?, ?, ?, ?)",
+      Math.floor(now / 60_000) * 60_000, cpu, ram, temp, disk);
+    // Running average; avg() of NULL stays NULL so "not available" is never turned into 0.
+    sql.exec(`INSERT INTO metrics_hour (ts, n, cpu, ram, temp, disk) VALUES (?, 1, ?, ?, ?, ?)
+      ON CONFLICT(ts) DO UPDATE SET n = n + 1,
+        cpu = CASE WHEN excluded.cpu IS NULL THEN cpu ELSE (coalesce(cpu, excluded.cpu) * n + excluded.cpu) / (n + 1) END,
+        ram = CASE WHEN excluded.ram IS NULL THEN ram ELSE (coalesce(ram, excluded.ram) * n + excluded.ram) / (n + 1) END,
+        temp = CASE WHEN excluded.temp IS NULL THEN temp ELSE (coalesce(temp, excluded.temp) * n + excluded.temp) / (n + 1) END,
+        disk = CASE WHEN excluded.disk IS NULL THEN disk ELSE (coalesce(disk, excluded.disk) * n + excluded.disk) / (n + 1) END`,
+      Math.floor(now / 3_600_000) * 3_600_000, cpu, ram, temp, disk);
+    sql.exec("DELETE FROM metrics_min WHERE ts < ?", now - 86_400_000);
+    sql.exec("DELETE FROM metrics_hour WHERE ts < ?", now - 30 * 86_400_000);
+  }
+
+  private metrics(range: string | null) {
+    const now = Date.now();
+    const span: Record<string, [string, number]> = {
+      "15m": ["metrics_min", 15 * 60_000], "1h": ["metrics_min", 3_600_000], "6h": ["metrics_min", 6 * 3_600_000],
+      "24h": ["metrics_min", 86_400_000], "7d": ["metrics_hour", 7 * 86_400_000], "30d": ["metrics_hour", 30 * 86_400_000],
+    };
+    const [table, ms] = span[range ?? ""] ?? span["1h"];
+    const since = now - ms;
+    return this.ctx.storage.sql.exec(`SELECT ts, cpu, ram, temp, disk FROM ${table} WHERE ts >= ? ORDER BY ts`, since).toArray();
   }
 
   async fetch(req: Request): Promise<Response> {
     const path = new URL(req.url).pathname;
     if (path === "/connect") return this.acceptAgent(req);
     if (path === "/command") return Response.json(await this.send(await req.json()));
+    if (path === "/metrics") return Response.json(this.metrics(new URL(req.url).searchParams.get("range")));
     if (path === "/disconnect") {
       for (const ws of this.ctx.getWebSockets()) ws.close(4001, "REVOKED");
       return new Response(null, { status: 204 });
@@ -99,9 +139,13 @@ export class DeviceHub extends DurableObject<SupabaseEnv> {
     }
     // STATUS_UPDATE / METRICS_UPDATE: keep only the latest snapshot in Postgres.
     const p = msg.payload;
+    if ("cpu_percent" in p) this.recordMetrics(p);
     const snapshot: Record<string, unknown> = { online: true, last_seen_at: now, updated_at: now };
     for (const k of ["cpu_percent", "ram_used_bytes", "ram_total_bytes", "temperature_c", "uptime_seconds", "disks", "system_info"])
       if (k in p) snapshot[k] = p[k];
+    // bigint columns reject fractions; the validator only checks they are finite non-negative numbers.
+    for (const k of ["ram_used_bytes", "ram_total_bytes", "uptime_seconds"])
+      if (typeof snapshot[k] === "number") snapshot[k] = Math.round(snapshot[k] as number);
     await patch(this.env, `device_status?device_id=eq.${deviceId}`, snapshot);
   }
 

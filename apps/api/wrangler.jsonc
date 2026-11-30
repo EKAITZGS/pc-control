@@ -5,6 +5,7 @@
   "compatibility_date": "2026-11-01",
   "observability": { "enabled": true },
   // The PWA (apps/web) is served by this same Worker: same origin, no CORS. Only /api and /health run Worker code.
+  "triggers": { "crons": ["* * * * *"] }, // runs due automations every minute
   "assets": {
     "directory": "../web/dist",
     "not_found_handling": "single-page-application",

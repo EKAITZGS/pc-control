@@ -1,0 +1,533 @@
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import {
+  CalendarClock, CalendarDays, Check, ChevronRight, Clock, Copy, Cpu, Download, Ellipsis, HardDrive, Info, LogOut,
+  MemoryStick, Monitor, Moon, Pencil, Play, Plus, Power, RotateCw, Thermometer, Timer, Trash2,
+} from "lucide-react";
+import type { Session } from "@supabase/supabase-js";
+import {
+  AGENT_DOWNLOAD, DAY_SHORT, OP_LABEL, ago, api, diskTotals, errText, gb, osShort, pct, ramPct, scheduleText, supabase,
+  type Command, type Device, type MetricPoint, type Schedule, type Status,
+} from "./api";
+import type { Data } from "./data";
+import { Bar, Dot, Header, PcArt, Sheet, Spark, Toggle } from "./ui";
+
+const OP_ICON = { SHUTDOWN: Power, RESTART: RotateCw, SLEEP: Moon } as const;
+
+// ============================================================ dashboard
+export function Dashboard({ data, name, go }: { data: Data; name: string; go: (p: string) => void }) {
+  const online = data.devices.filter((d) => data.status[d.id]?.online).length;
+  const n = data.devices.length;
+  return (
+    <>
+      <Header
+        title={<><span className="only-mobile">Hola, {name} 👋</span><span className="only-desktop">Dashboard</span></>}
+        sub={<><span className="only-mobile">Tienes {n} {n === 1 ? "ordenador" : "ordenadores"}</span><span className="only-desktop">Resumen de tus ordenadores</span></>}
+        right={<button className="btn primary small" onClick={() => go("/add")}><Plus size={18} /><span className="only-desktop">Añadir ordenador</span></button>}
+      />
+      <div className="stats">
+        <Stat icon={<Monitor size={22} className="accent" />} value={n} label={n === 1 ? "Ordenador" : "Ordenadores"} />
+        <Stat icon={<span className="stat-dot on" />} value={online} label={online === 1 ? "Conectado" : "Conectados"} />
+        <Stat icon={<span className="stat-dot" />} value={n - online} label={n - online === 1 ? "Desconectado" : "Desconectados"} />
+        <Stat icon={<Clock size={22} className="amber" />} value={data.ops7d} label="Operaciones (7 días)" />
+      </div>
+      <DeviceList data={data} go={go} title="Tus ordenadores" />
+    </>
+  );
+}
+
+function Stat({ icon, value, label }: { icon: ReactNode; value: number; label: string }) {
+  return <div className="card stat"><div className="stat-icon">{icon}</div><div><strong>{value}</strong><span>{label}</span></div></div>;
+}
+
+export function DeviceList({ data, go, title }: { data: Data; go: (p: string) => void; title: string }) {
+  return (
+    <section className="card list-card">
+      <h2>{title}</h2>
+      {data.loaded && data.devices.length === 0 && (
+        <div className="empty">
+          <Monitor size={40} className="muted" />
+          <p>Todavía no has vinculado ningún ordenador.</p>
+          <button className="btn primary" onClick={() => go("/add")}><Plus size={18} /> Añadir ordenador</button>
+        </div>
+      )}
+      {data.devices.map((d) => {
+        const s = data.status[d.id], on = !!s?.online, disk = diskTotals(s);
+        return (
+          <button key={d.id} className="pc-row" onClick={() => go(`/devices/${d.id}`)}>
+            <PcArt online={on} />
+            <span className="pc-row-main">
+              <strong>{d.name}</strong>
+              <span className="pc-row-sub"><Dot on={on} /><span className={on ? "accent" : "muted"}>{on ? "Conectado" : "Desconectado"}</span><span className="muted"> • {osShort(d, s)}</span></span>
+            </span>
+            <span className="pc-row-metrics only-desktop">
+              {[["CPU", on ? s?.cpu_percent : null], ["RAM", on ? ramPct(s) : null], ["SSD", on ? disk?.pct : null]].map(([k, v]) => (
+                <span key={k as string}><small>{k}</small><b>{pct(v as number | null)}</b>{v != null && <i />}</span>
+              ))}
+            </span>
+            <ChevronRight size={20} className="muted" />
+          </button>
+        );
+      })}
+    </section>
+  );
+}
+
+export function Devices({ data, go }: { data: Data; go: (p: string) => void }) {
+  return (
+    <>
+      <Header title="Dispositivos" sub={data.plan ? `${data.devices.length} de ${data.plan.max_devices} en tu plan` : undefined}
+        right={<button className="btn primary small" onClick={() => go("/add")}><Plus size={18} /><span className="only-desktop">Añadir ordenador</span></button>} />
+      <DeviceList data={data} go={go} title="Mis ordenadores" />
+    </>
+  );
+}
+
+// ============================================================ device detail
+type Toast = { text: string; tone: "info" | "ok" | "bad" } | null;
+
+function useCommandRunner(device: Device, onDone: () => void) {
+  const [toast, setToast] = useState<Toast>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  useEffect(() => { if (!toast || toast.tone === "info") return; const t = setTimeout(() => setToast(null), 4000); return () => clearTimeout(t); }, [toast]);
+
+  async function run(operation: string, confirm = false) {
+    setBusy(operation); setToast({ text: `${OP_LABEL[operation]}: enviando…`, tone: "info" });
+    try {
+      let c = await api<Command>(`/api/devices/${device.id}/commands`, {
+        method: "POST", headers: { "Idempotency-Key": crypto.randomUUID() }, body: JSON.stringify({ operation, confirm }),
+      });
+      // Follow the order until the agent reports a final state (the API only knows it was sent).
+      for (let i = 0; i < 40 && !["COMPLETED", "FAILED", "EXPIRED"].includes(c.status); i++) {
+        await new Promise((r) => setTimeout(r, 400));
+        const { data } = await supabase.from("commands").select("id,device_id,operation,status,created_at,error").eq("id", c.id).single();
+        if (data) c = data as Command;
+      }
+      setToast(c.status === "COMPLETED"
+        ? { text: ["SHUTDOWN", "RESTART", "SLEEP"].includes(operation) ? `${OP_LABEL[operation]}: Windows lo ha aceptado` : `${OP_LABEL[operation]}: actualizado`, tone: "ok" }
+        : { text: `${OP_LABEL[operation]}: ${errText(c.error) || "sin respuesta del ordenador"}`, tone: "bad" });
+    } catch (e) {
+      setToast({ text: `${OP_LABEL[operation]}: ${errText((e as Error).message)}`, tone: "bad" });
+    }
+    setBusy(null); onDone();
+  }
+  return { run, busy, toast };
+}
+
+export function DeviceDetail({ data, id, go }: { data: Data; id: string; go: (p: string) => void }) {
+  const device = data.devices.find((d) => d.id === id);
+  const [confirm, setConfirm] = useState<string | null>(null);
+  const [menu, setMenu] = useState(false);
+  if (!device) return <><Header title="Ordenador" back /><p className="muted center-text">{data.loaded ? "Este ordenador ya no está vinculado." : "Cargando…"}</p></>;
+  return <DeviceDetailInner data={data} device={device} go={go} confirm={confirm} setConfirm={setConfirm} menu={menu} setMenu={setMenu} />;
+}
+
+function DeviceDetailInner({ data, device, go, confirm, setConfirm, menu, setMenu }: {
+  data: Data; device: Device; go: (p: string) => void; confirm: string | null; setConfirm: (v: string | null) => void; menu: boolean; setMenu: (v: boolean) => void;
+}) {
+  const s = data.status[device.id], on = !!s?.online, disk = diskTotals(s);
+  const { run, busy, toast } = useCommandRunner(device, data.reload);
+  const sleepOk = s?.system_info?.sleep_supported !== false;
+
+  const actions: { op: string; label: ReactNode; icon: ReactNode; danger?: boolean; disabled?: boolean; onClick: () => void }[] = [
+    { op: "SHUTDOWN", label: "Apagar", icon: <Power size={26} />, danger: true, disabled: !on, onClick: () => setConfirm("SHUTDOWN") },
+    { op: "RESTART", label: "Reiniciar", icon: <RotateCw size={26} />, disabled: !on, onClick: () => setConfirm("RESTART") },
+    { op: "SLEEP", label: "Suspender", icon: <Moon size={26} />, disabled: !on || !sleepOk, onClick: () => setConfirm("SLEEP") },
+    { op: "WOL", label: <>Encender<br /><small>(WoL)</small></>, icon: <Play size={26} />, disabled: true, onClick: () => {} },
+    { op: "GET_STATUS", label: "Estado", icon: <Info size={26} />, disabled: !on, onClick: () => run("GET_STATUS") },
+    { op: "MORE", label: "Más", icon: <Ellipsis size={26} />, onClick: () => setMenu(true) },
+  ];
+
+  return (
+    <>
+      <Header title={device.name} back right={<button className="icon-btn" aria-label="Opciones" onClick={() => setMenu(true)}><Ellipsis size={22} /></button>} />
+      <div className="detail-grid">
+        <div>
+          <div className="hero">
+            <PcArt online={on} big />
+            <p className="hero-status"><Dot on={on} /><span className={on ? "accent" : "muted"}>{on ? "Conectado" : `Desconectado · ${ago(s?.last_seen_at ?? null)}`}</span></p>
+            <p className="hero-os"><Dot on={on} /><span>{osShort(device, s)}</span></p>
+          </div>
+          <div className="actions-grid">
+            {actions.map((a) => (
+              <button key={a.op} className={`action ${a.danger ? "danger" : ""}`} disabled={a.disabled || !!busy} onClick={a.onClick}
+                title={a.op === "WOL" ? "Encender a distancia llegará en una próxima versión (requiere Wake-on-LAN y un equipo puente en tu red)" : undefined}>
+                {busy === a.op ? <span className="spinner" /> : a.icon}<span>{a.label}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+        <div className="card metrics-card">
+          <MetricRow label="CPU" value={on ? pct(s?.cpu_percent) : "—"} bar={on ? s?.cpu_percent ?? null : null} side={on ? pct(s?.cpu_percent) : ""} />
+          <MetricRow label="RAM" value={on && s?.ram_total_bytes ? `${gb(s.ram_used_bytes).replace(" GB", "")} / ${gb(s.ram_total_bytes)}` : "—"} bar={on ? ramPct(s) : null} side={on ? pct(ramPct(s)) : ""} />
+          <MetricRow label="Almacenamiento" value={disk ? gb(disk.total) : "—"} bar={disk?.pct ?? null} side={disk ? pct(disk.pct) : ""} />
+          <MetricRow label="Temperatura" value={s?.temperature_c != null ? `${Math.round(s.temperature_c)} °C` : "Sensor no disponible"} />
+          {s?.system_info?.cpu_model && <p className="muted small">{s.system_info.cpu_model}</p>}
+          {!on && <p className="muted small">Los datos se actualizan cuando el ordenador está encendido y conectado.</p>}
+        </div>
+      </div>
+
+      {toast && <div className={`toast ${toast.tone}`} role="status">{toast.tone === "ok" && <Check size={18} />}{toast.text}</div>}
+
+      {confirm && (
+        <Sheet title={`¿${OP_LABEL[confirm]} ${device.name}?`} onClose={() => setConfirm(null)}>
+          <p className="muted">{confirm === "SLEEP" ? "El ordenador se suspenderá. Para despertarlo tendrás que usar el teclado o el ratón."
+            : "Los programas abiertos pueden perder el trabajo que no esté guardado. Windows puede pedir confirmación si alguna aplicación lo bloquea."}</p>
+          <button className={`btn ${confirm === "SHUTDOWN" ? "danger-fill" : "primary"}`} onClick={() => { const op = confirm; setConfirm(null); run(op, true); }}>
+            Sí, {OP_LABEL[confirm].toLowerCase()}
+          </button>
+          <button className="btn" onClick={() => setConfirm(null)}>Cancelar</button>
+        </Sheet>
+      )}
+      {menu && <DeviceMenu device={device} onClose={() => setMenu(false)} go={go} reload={data.reload} />}
+    </>
+  );
+}
+
+function MetricRow({ label, value, bar, side }: { label: string; value: string; bar?: number | null; side?: string }) {
+  return (
+    <div className="metric-row">
+      <div><span className="muted">{label}</span><strong>{value}</strong></div>
+      {bar !== undefined && <div className="metric-bar"><Bar value={bar} /><span>{side}</span></div>}
+    </div>
+  );
+}
+
+function DeviceMenu({ device, onClose, go, reload }: { device: Device; onClose: () => void; go: (p: string) => void; reload: () => void }) {
+  const [step, setStep] = useState<"menu" | "rename" | "unlink">("menu");
+  const [name, setName] = useState(device.name), [err, setErr] = useState("");
+  async function rename(e: FormEvent) {
+    e.preventDefault();
+    const { error } = await supabase.from("devices").update({ name: name.trim() }).eq("id", device.id);
+    if (error) return setErr(error.message);
+    reload(); onClose();
+  }
+  async function unlink() {
+    try { await api(`/api/devices/${device.id}`, { method: "DELETE" }); reload(); onClose(); go("/devices"); }
+    catch (e) { setErr(errText((e as Error).message)); }
+  }
+  return (
+    <Sheet title={step === "rename" ? "Cambiar nombre" : step === "unlink" ? `¿Desvincular ${device.name}?` : device.name} onClose={onClose}>
+      {step === "menu" && (
+        <div className="menu-list">
+          <button onClick={() => { onClose(); go(`/monitor/${device.id}`); }}><Cpu size={20} />Ver monitorización</button>
+          <button onClick={() => { onClose(); go(`/automations`); }}><CalendarClock size={20} />Automatizaciones</button>
+          <button onClick={() => setStep("rename")}><Pencil size={20} />Cambiar nombre</button>
+          <button className="danger-text" onClick={() => setStep("unlink")}><Trash2 size={20} />Desvincular</button>
+        </div>
+      )}
+      {step === "rename" && (
+        <form onSubmit={rename} className="sheet-form">
+          <label>Nombre<input value={name} maxLength={64} required onChange={(e) => setName(e.target.value)} autoFocus /></label>
+          <button className="btn primary">Guardar</button>
+        </form>
+      )}
+      {step === "unlink" && (
+        <>
+          <p className="muted">El agente perderá el acceso, se detendrá y sus automatizaciones se desactivarán. Para volver a usarlo habrá que vincularlo de nuevo.</p>
+          <button className="btn danger-fill" onClick={unlink}>Desvincular</button>
+        </>
+      )}
+      {err && <p className="notice bad">{err}</p>}
+    </Sheet>
+  );
+}
+
+// ============================================================ monitoring
+const RANGES = [["15m", "Ahora"], ["1h", "1 h"], ["6h", "6 h"], ["24h", "24 h"], ["7d", "7 d"]] as const;
+
+export function Monitoring({ data, id, go }: { data: Data; id?: string; go: (p: string) => void }) {
+  const device = data.devices.find((d) => d.id === id) ?? data.devices[0];
+  const [range, setRange] = useState<string>("1h");
+  const [points, setPoints] = useState<MetricPoint[]>([]);
+  const [err, setErr] = useState("");
+
+  useEffect(() => {
+    if (!device) return;
+    let alive = true;
+    const load = () => api<MetricPoint[]>(`/api/devices/${device.id}/metrics?range=${range}`)
+      .then((p) => { if (alive) { setPoints(p); setErr(""); } }).catch((e) => alive && setErr(errText(e.message)));
+    load();
+    const t = setInterval(load, 60_000);
+    return () => { alive = false; clearInterval(t); };
+  }, [device?.id, range]);
+
+  if (!device) return <><Header title="Monitorización" /><div className="card empty"><p>Vincula un ordenador para ver su monitorización.</p><button className="btn primary" onClick={() => go("/add")}>Añadir ordenador</button></div></>;
+
+  const s = data.status[device.id], on = !!s?.online, disk = diskTotals(s);
+  const series = (k: keyof Omit<MetricPoint, "ts">) => points.map((p) => ({ ts: p.ts, v: p[k] }));
+  const last = points.length ? new Date(points[points.length - 1].ts).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" }) : null;
+
+  return (
+    <>
+      <Header title="Monitorización" sub={last ? `${device.name} · última lectura ${last}` : device.name} />
+      {data.devices.length > 1 && (
+        <div className="chips">{data.devices.map((d) => (
+          <button key={d.id} className={`chip device-chip ${d.id === device.id ? "selected" : ""}`} onClick={() => go(`/monitor/${d.id}`)}>
+            <Dot on={!!data.status[d.id]?.online} />{d.name}
+          </button>
+        ))}</div>
+      )}
+      <div className="chips" role="tablist">{RANGES.map(([k, l]) => (
+        <button key={k} role="tab" aria-selected={range === k} className={`chip ${range === k ? "active" : ""}`} onClick={() => setRange(k)}>{l}</button>
+      ))}</div>
+      {err && <p className="notice bad">{err}</p>}
+      <div className="monitor-grid">
+        <MonitorCard icon={<Cpu size={24} />} label="CPU" value={on ? pct(s?.cpu_percent) : "—"} points={series("cpu")} />
+        <MonitorCard icon={<MemoryStick size={24} />} label="RAM" value={on ? pct(ramPct(s)) : "—"}
+          sub={on && s?.ram_total_bytes ? `${gb(s.ram_used_bytes).replace(" GB", "")} / ${gb(s.ram_total_bytes)}` : undefined} points={series("ram")} />
+        <MonitorCard icon={<Thermometer size={24} />} label="Temperatura" value={s?.temperature_c != null ? `${Math.round(s.temperature_c)} °C` : "—"}
+          sub={s?.temperature_c == null ? "Sensor no disponible en este equipo" : undefined} points={series("temp")} unit=" °C" max={110} />
+        <MonitorCard icon={<HardDrive size={24} />} label="Almacenamiento" value={disk ? pct(disk.pct) : "—"}
+          sub={disk ? `${gb(disk.used).replace(" GB", "")} / ${gb(disk.total)}` : undefined} points={series("disk")} />
+      </div>
+      {!on && <p className="muted small center-text">El ordenador está desconectado: se muestran las últimas lecturas guardadas.</p>}
+    </>
+  );
+}
+
+function MonitorCard({ icon, label, value, sub, points, unit, max }: {
+  icon: ReactNode; label: string; value: string; sub?: string; points: { ts: number; v: number | null }[]; unit?: string; max?: number;
+}) {
+  return (
+    <div className="card monitor-card">
+      <div className="monitor-icon">{icon}</div>
+      <div className="monitor-text"><span>{label}</span><strong>{value}</strong>{sub && <small className="muted">{sub}</small>}</div>
+      <Spark points={points} unit={unit} max={max} label={label} />
+    </div>
+  );
+}
+
+// ============================================================ automations
+type Template = "minutes" | "daily" | "weekly";
+const TEMPLATES: { t: Template; icon: ReactNode; title: string; sub: string }[] = [
+  { t: "minutes", icon: <Timer size={26} />, title: "Apagar en X minutos", sub: "Apaga el ordenador tras un tiempo." },
+  { t: "daily", icon: <CalendarClock size={26} />, title: "Apagar a una hora", sub: "Programa un apagado diario." },
+  { t: "weekly", icon: <CalendarDays size={26} />, title: "Programación semanal", sub: "Configura días y horas." },
+];
+
+export function Automations({ data }: { data: Data }) {
+  const [form, setForm] = useState<Template | null>(null);
+  const [picker, setPicker] = useState(false);
+  const [open, setOpen] = useState<Schedule | null>(null);
+  const [err, setErr] = useState("");
+  const name = (id: string) => data.devices.find((d) => d.id === id)?.name ?? "Ordenador";
+
+  async function toggle(s: Schedule, enabled: boolean) {
+    setErr("");
+    try { await api(`/api/schedules/${s.id}`, { method: "PATCH", body: JSON.stringify({ enabled }) }); data.reload(); }
+    catch (e) { setErr(errText((e as Error).message)); }
+  }
+
+  return (
+    <>
+      <Header title="Automatizaciones" />
+      <div className="template-list">
+        {TEMPLATES.map((x) => (
+          <button key={x.t} className="card template" disabled={!data.devices.length} onClick={() => setForm(x.t)}>
+            <span className="template-icon">{x.icon}</span>
+            <span className="grow"><strong>{x.title}</strong><small className="muted">{x.sub}</small></span>
+            <ChevronRight size={20} className="muted" />
+          </button>
+        ))}
+      </div>
+      {!data.devices.length && <p className="muted small">Vincula un ordenador para crear automatizaciones.</p>}
+
+      <h2 className="section-title">Mis automatizaciones</h2>
+      {err && <p className="notice bad">{err}</p>}
+      {data.schedules.length === 0 && <p className="muted">Aún no tienes automatizaciones. Se ejecutan desde el servidor aunque cierres la app.</p>}
+      <div className="schedule-list">
+        {data.schedules.map((s) => {
+          const Icon = OP_ICON[s.operation];
+          return (
+            <div key={s.id} className="card schedule" role="button" tabIndex={0} onClick={() => setOpen(s)} onKeyDown={(e) => e.key === "Enter" && setOpen(s)}>
+              <Icon size={24} className={s.operation === "SHUTDOWN" ? "danger-text" : ""} />
+              <span className="grow"><strong>{OP_LABEL[s.operation]} {name(s.device_id)}</strong><small className="muted">{scheduleText(s)}</small></span>
+              <Toggle on={s.enabled} label={`Activar ${OP_LABEL[s.operation]} ${name(s.device_id)}`} onChange={(v) => toggle(s, v)}
+                disabled={s.kind === "once" && !s.enabled && (!s.next_run_at || Date.parse(s.next_run_at) < Date.now())} />
+            </div>
+          );
+        })}
+      </div>
+      {data.devices.length > 0 && <button className="fab" aria-label="Nueva automatización" onClick={() => setPicker(true)}><Plus size={28} /></button>}
+
+      {picker && (
+        <Sheet title="Nueva automatización" onClose={() => setPicker(false)}>
+          <div className="menu-list">{TEMPLATES.map((x) => (
+            <button key={x.t} onClick={() => { setPicker(false); setForm(x.t); }}>{x.icon}{x.title}</button>
+          ))}</div>
+        </Sheet>
+      )}
+      {form && <ScheduleForm template={form} data={data} onClose={() => setForm(null)} />}
+      {open && <ScheduleDetail s={open} name={name(open.device_id)} onClose={() => setOpen(null)} reload={data.reload} />}
+    </>
+  );
+}
+
+function ScheduleForm({ template, data, onClose }: { template: Template; data: Data; onClose: () => void }) {
+  const [device, setDevice] = useState(data.devices[0]?.id ?? "");
+  const [operation, setOperation] = useState<"SHUTDOWN" | "RESTART" | "SLEEP">("SHUTDOWN");
+  const [minutes, setMinutes] = useState(30), [time, setTime] = useState("23:30");
+  const [days, setDays] = useState<number[]>([1, 2, 3, 4, 5]);
+  const [err, setErr] = useState(""), [busy, setBusy] = useState(false);
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+
+  async function submit(e: FormEvent) {
+    e.preventDefault(); setBusy(true); setErr("");
+    const body = template === "minutes"
+      ? { device_id: device, operation, kind: "once", run_at: new Date(Date.now() + minutes * 60_000).toISOString(), timezone: tz }
+      : { device_id: device, operation, kind: "weekly", time, days: template === "daily" ? [0, 1, 2, 3, 4, 5, 6] : days, timezone: tz };
+    try { await api("/api/schedules", { method: "POST", body: JSON.stringify(body) }); data.reload(); onClose(); }
+    catch (e) { setErr(errText((e as Error).message)); setBusy(false); }
+  }
+
+  return (
+    <Sheet title={TEMPLATES.find((x) => x.t === template)!.title} onClose={onClose}>
+      <form className="sheet-form" onSubmit={submit}>
+        {data.devices.length > 1 && (
+          <label>Ordenador<select value={device} onChange={(e) => setDevice(e.target.value)}>
+            {data.devices.map((d) => <option key={d.id} value={d.id}>{d.name}</option>)}
+          </select></label>
+        )}
+        <label>Acción<select value={operation} onChange={(e) => setOperation(e.target.value as typeof operation)}>
+          <option value="SHUTDOWN">Apagar</option><option value="RESTART">Reiniciar</option><option value="SLEEP">Suspender</option>
+        </select></label>
+        {template === "minutes" ? (
+          <>
+            <span className="field-label">Dentro de</span>
+            <div className="chips">{[15, 30, 60, 120].map((m) => (
+              <button type="button" key={m} className={`chip ${minutes === m ? "active" : ""}`} onClick={() => setMinutes(m)}>{m < 60 ? `${m} min` : `${m / 60} h`}</button>
+            ))}</div>
+            <label>Minutos<input type="number" min={1} max={1440} value={minutes} onChange={(e) => setMinutes(Math.max(1, Number(e.target.value)))} /></label>
+          </>
+        ) : (
+          <label>Hora<input type="time" required value={time} onChange={(e) => setTime(e.target.value)} /></label>
+        )}
+        {template === "weekly" && (
+          <>
+            <span className="field-label">Días</span>
+            <div className="days">{[1, 2, 3, 4, 5, 6, 0].map((d) => (
+              <button type="button" key={d} aria-pressed={days.includes(d)} className={`day ${days.includes(d) ? "active" : ""}`}
+                onClick={() => setDays(days.includes(d) ? days.filter((x) => x !== d) : [...days, d])}>{DAY_SHORT[d]}</button>
+            ))}</div>
+          </>
+        )}
+        <p className="muted small">Se ejecuta desde el servidor aunque cierres la app. Si el ordenador no está conectado a esa hora, no se reintenta y queda registrado.</p>
+        <button className="btn primary" disabled={busy || (template === "weekly" && !days.length)}>{busy ? "…" : "Crear automatización"}</button>
+        {err && <p className="notice bad">{err}</p>}
+      </form>
+    </Sheet>
+  );
+}
+
+function ScheduleDetail({ s, name, onClose, reload }: { s: Schedule; name: string; onClose: () => void; reload: () => void }) {
+  const [err, setErr] = useState("");
+  async function remove() {
+    try { await api(`/api/schedules/${s.id}`, { method: "DELETE" }); reload(); onClose(); } catch (e) { setErr(errText((e as Error).message)); }
+  }
+  const last = s.last_status === "SKIPPED_LATE" ? "Omitida (el servidor no pudo ejecutarla a tiempo)"
+    : s.last_status?.startsWith("FAILED: ") ? `Falló: ${errText(s.last_status.slice(8))}` : s.last_status;
+  return (
+    <Sheet title={`${OP_LABEL[s.operation]} ${name}`} onClose={onClose}>
+      <dl className="kv">
+        <dt>Cuándo</dt><dd>{scheduleText(s)}</dd>
+        <dt>Estado</dt><dd>{s.enabled ? "Activa" : "Desactivada"}</dd>
+        {s.enabled && s.next_run_at && <><dt>Próxima</dt><dd>{new Date(s.next_run_at).toLocaleString("es-ES", { weekday: "long", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })}</dd></>}
+        <dt>Última</dt><dd>{s.last_run_at ? `${ago(s.last_run_at)}${last ? ` · ${last === "SENT" ? "enviada" : last}` : ""}` : "Nunca"}</dd>
+      </dl>
+      <button className="btn danger-outline" onClick={remove}><Trash2 size={18} /> Eliminar automatización</button>
+      {err && <p className="notice bad">{err}</p>}
+    </Sheet>
+  );
+}
+
+// ============================================================ add device
+export function AddDevice({ data, go }: { data: Data; go: (p: string) => void }) {
+  const [code, setCode] = useState<{ code: string; expires_at: string } | null>(null);
+  const [err, setErr] = useState(""), [left, setLeft] = useState(0), [copied, setCopied] = useState(false);
+  const [initial] = useState(data.devices.length);
+
+  useEffect(() => {
+    if (!code) return;
+    const tick = () => setLeft(Math.max(0, Math.round((Date.parse(code.expires_at) - Date.now()) / 1000)));
+    tick(); const t = setInterval(tick, 1000);
+    return () => clearInterval(t);
+  }, [code]);
+
+  async function generate() {
+    setErr("");
+    try { setCode(await api("/api/pairing-codes", { method: "POST" })); } catch (e) { setErr(errText((e as Error).message)); }
+  }
+  const pretty = code ? `${code.code.slice(0, 4)}-${code.code.slice(4)}` : "";
+  const cmd = `.\\PCControl.Agent.exe install\n.\\PCControl.Agent.exe pair ${pretty} --api ${location.origin}`;
+  const paired = code && data.devices.length > initial;
+
+  return (
+    <>
+      <Header title="Vincular un ordenador" back />
+      <div className="card pair">
+        <div className="step"><span className="step-n">1</span><div><strong>Descarga e instala el agente</strong>
+          <p className="muted">Descarga PC Control Agent en el ordenador con Windows 11.</p>
+          <a className="btn small" href={AGENT_DOWNLOAD} target="_blank" rel="noreferrer"><Download size={16} /> Descargar agente</a></div></div>
+        <div className="step"><span className="step-n">2</span><div><strong>Introduce el código de vinculación</strong>
+          <p className="muted">Abre una terminal <b>como administrador</b> en la carpeta de descarga y ejecuta:</p></div></div>
+
+        {paired ? (
+          <div className="paired"><Check size={32} className="accent" /><p>Ordenador vinculado</p><button className="btn primary" onClick={() => go("/devices")}>Ver mis ordenadores</button></div>
+        ) : !code || left === 0 ? (
+          <>
+            {code && <p className="notice bad">El código ha caducado. Genera otro.</p>}
+            <button className="btn primary" onClick={generate}>Generar código</button>
+            {err && <p className="notice bad">{err}</p>}
+          </>
+        ) : (
+          <>
+            <div className="code-box">
+              <span>{pretty}</span>
+              <button className="icon-btn" aria-label="Copiar comandos" onClick={() => { navigator.clipboard.writeText(cmd); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>
+                {copied ? <Check size={20} className="accent" /> : <Copy size={20} />}
+              </button>
+            </div>
+            <pre>{cmd}</pre>
+            <p className="muted small center-text"><Clock size={14} /> Válido durante {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")} · esperando al ordenador…</p>
+          </>
+        )}
+      </div>
+    </>
+  );
+}
+
+// ============================================================ profile
+export function Profile({ data, session, name }: { data: Data; session: Session; name: string }) {
+  const [editing, setEditing] = useState(false), [value, setValue] = useState(name), [err, setErr] = useState("");
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    const { error } = await supabase.from("profiles").update({ display_name: value.trim() }).eq("id", session.user.id);
+    if (error) return setErr(error.message);
+    setEditing(false); data.reload();
+  }
+  return (
+    <>
+      <Header title="Perfil" />
+      <div className="card profile">
+        <span className="avatar big">{name.slice(0, 1).toUpperCase()}</span>
+        {editing ? (
+          <form onSubmit={save} className="sheet-form grow"><input value={value} maxLength={80} onChange={(e) => setValue(e.target.value)} autoFocus /><button className="btn primary small">Guardar</button></form>
+        ) : (
+          <div className="grow"><strong>{name}</strong><small className="muted">{session.user.email}</small></div>
+        )}
+        {!editing && <button className="icon-btn" aria-label="Cambiar nombre" onClick={() => setEditing(true)}><Pencil size={18} /></button>}
+      </div>
+      {err && <p className="notice bad">{err}</p>}
+      <div className="card kv-card">
+        <dl className="kv">
+          <dt>Plan</dt><dd>{data.plan?.plan === "premium" ? "Premium" : "Gratuito"}</dd>
+          <dt>Ordenadores</dt><dd>{data.devices.length} de {data.plan?.max_devices ?? 3}</dd>
+          <dt>Automatizaciones</dt><dd>{data.schedules.length} de 20</dd>
+          <dt>Zona horaria</dt><dd>{Intl.DateTimeFormat().resolvedOptions().timeZone}</dd>
+        </dl>
+      </div>
+      <button className="btn danger-outline" onClick={() => supabase.auth.signOut()}><LogOut size={18} /> Cerrar sesión</button>
+      <p className="muted small center-text">PC CONTROL · Your PC. Your Control. Anywhere.</p>
+    </>
+  );
+}

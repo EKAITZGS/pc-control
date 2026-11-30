@@ -12,5 +12,8 @@ export function db(env: SupabaseEnv, path: string, init: RequestInit = {}): Prom
   return fetch(`${env.SUPABASE_URL}/rest/v1/${path}`, { ...init, headers });
 }
 
-export const patch = (env: SupabaseEnv, path: string, body: unknown) =>
-  db(env, path, { method: "PATCH", body: JSON.stringify(body), headers: { Prefer: "return=minimal" } });
+export async function patch(env: SupabaseEnv, path: string, body: unknown): Promise<Response> {
+  const res = await db(env, path, { method: "PATCH", body: JSON.stringify(body), headers: { Prefer: "return=minimal" } });
+  if (!res.ok) console.error("PATCH failed", path.split("?")[0], res.status, await res.clone().text());
+  return res;
+}
