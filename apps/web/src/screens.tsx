@@ -1,12 +1,12 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
-  CalendarClock, CalendarDays, Check, ChevronRight, Clock, Copy, Cpu, Download, Ellipsis, HardDrive, Info, LogOut,
+  AppWindow, CalendarClock, CalendarDays, Check, ChevronRight, Clock, Copy, Cpu, Download, Ellipsis, HardDrive, Info, LogOut,
   MemoryStick, Monitor, Moon, Pencil, Play, Plus, Power, RotateCw, Thermometer, Timer, Trash2,
 } from "lucide-react";
 import type { Session } from "@supabase/supabase-js";
 import {
-  AGENT_DOWNLOAD, DAY_SHORT, OP_LABEL, ago, api, diskTotals, errText, gb, osShort, pct, ramPct, scheduleText, supabase,
-  type Command, type Device, type MetricPoint, type Schedule, type Status,
+  AGENT_DOWNLOAD, DAY_SHORT, OP_LABEL, ago, api, diskTotals, errText, gb, osShort, pct, ramPct, runCommand, scheduleText, supabase,
+  type Device, type MetricPoint, type OpenApp, type Schedule,
 } from "./api";
 import type { Data } from "./data";
 import { Bar, Dot, Header, PcArt, Sheet, Spark, Toggle } from "./ui";
@@ -93,15 +93,7 @@ function useCommandRunner(device: Device, onDone: () => void) {
   async function run(operation: string, confirm = false) {
     setBusy(operation); setToast({ text: `${OP_LABEL[operation]}: enviando…`, tone: "info" });
     try {
-      let c = await api<Command>(`/api/devices/${device.id}/commands`, {
-        method: "POST", headers: { "Idempotency-Key": crypto.randomUUID() }, body: JSON.stringify({ operation, confirm }),
-      });
-      // Follow the order until the agent reports a final state (the API only knows it was sent).
-      for (let i = 0; i < 40 && !["COMPLETED", "FAILED", "EXPIRED"].includes(c.status); i++) {
-        await new Promise((r) => setTimeout(r, 400));
-        const { data } = await supabase.from("commands").select("id,device_id,operation,status,created_at,error").eq("id", c.id).single();
-        if (data) c = data as Command;
-      }
+      const c = await runCommand(device.id, operation, { confirm });
       setToast(c.status === "COMPLETED"
         ? { text: ["SHUTDOWN", "RESTART", "SLEEP"].includes(operation) ? `${OP_LABEL[operation]}: Windows lo ha aceptado` : `${OP_LABEL[operation]}: actualizado`, tone: "ok" }
         : { text: `${OP_LABEL[operation]}: ${errText(c.error) || "sin respuesta del ordenador"}`, tone: "bad" });
@@ -126,6 +118,7 @@ function DeviceDetailInner({ data, device, go, confirm, setConfirm, menu, setMen
 }) {
   const s = data.status[device.id], on = !!s?.online, disk = diskTotals(s);
   const { run, busy, toast } = useCommandRunner(device, data.reload);
+  const [apps, setApps] = useState(false);
   const sleepOk = s?.system_info?.sleep_supported !== false;
 
   const actions: { op: string; label: ReactNode; icon: ReactNode; danger?: boolean; disabled?: boolean; onClick: () => void }[] = [
@@ -164,7 +157,13 @@ function DeviceDetailInner({ data, device, go, confirm, setConfirm, menu, setMen
           {s?.system_info?.cpu_model && <p className="muted small">{s.system_info.cpu_model}</p>}
           {!on && <p className="muted small">Los datos se actualizan cuando el ordenador está encendido y conectado.</p>}
         </div>
+        <button className="card apps-entry" disabled={!on} onClick={() => setApps(true)}>
+          <AppWindow size={24} className="accent" />
+          <span className="grow"><strong>Aplicaciones abiertas</strong><small className="muted">Ver qué está abierto y cerrarlo</small></span>
+          <ChevronRight size={20} className="muted" />
+        </button>
       </div>
+      {apps && <AppsSheet device={device} onClose={() => setApps(false)} />}
 
       {toast && <div className={`toast ${toast.tone}`} role="status">{toast.tone === "ok" && <Check size={18} />}{toast.text}</div>}
 
@@ -180,6 +179,76 @@ function DeviceDetailInner({ data, device, go, confirm, setConfirm, menu, setMen
       )}
       {menu && <DeviceMenu device={device} onClose={() => setMenu(false)} go={go} reload={data.reload} />}
     </>
+  );
+}
+
+function AppsSheet({ device, onClose }: { device: Device; onClose: () => void }) {
+  const [apps, setApps] = useState<OpenApp[] | null>(null);
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState<number | null>(null);
+  const [stuck, setStuck] = useState<OpenApp | null>(null);   // normal close didn't work → offer force
+  const [confirmForce, setConfirmForce] = useState<OpenApp | null>(null);
+  const [note, setNote] = useState("");
+
+  async function load() {
+    setErr(""); setApps(null);
+    try {
+      const c = await runCommand(device.id, "LIST_APPS");
+      if (c.status !== "COMPLETED") return setErr(errText(c.error) || "El ordenador no respondió");
+      setApps(((c.result?.apps as OpenApp[]) ?? []).sort((a, b) => b.memory_bytes - a.memory_bytes));
+    } catch (e) { setErr(errText((e as Error).message)); }
+  }
+  useEffect(() => { load(); }, [device.id]);
+
+  async function close(app: OpenApp, force: boolean) {
+    setBusy(app.pid); setNote(""); setStuck(null);
+    try {
+      const c = await runCommand(device.id, "CLOSE_APP", { params: { pid: app.pid, force }, confirm: force });
+      const r = c.result as { closed?: boolean; reason?: string } | undefined;
+      if (c.status !== "COMPLETED") setNote(errText(c.error) || "El ordenador no respondió");
+      else if (r?.closed) { setApps((l) => l?.filter((a) => a.pid !== app.pid) ?? null); setNote(`${label(app)} cerrada`); }
+      else setStuck(app); // probably showing "¿Guardar cambios?" on the PC
+    } catch (e) { setNote(errText((e as Error).message)); }
+    setBusy(null);
+  }
+  const label = (a: OpenApp) => a.description ?? a.name;
+
+  return (
+    <Sheet title="Aplicaciones abiertas" onClose={onClose}>
+      <div className="apps-head">
+        <p className="muted small">{device.name} · como al pulsar la ✕ de la ventana: si hay cambios sin guardar, la app lo preguntará en el PC.</p>
+        <button className="icon-btn" aria-label="Actualizar lista" onClick={load} disabled={apps === null && !err}><RotateCw size={18} /></button>
+      </div>
+      {apps === null && !err && <div className="apps-loading"><span className="spinner" /> Consultando el ordenador…</div>}
+      {err && <p className="notice bad">{err}</p>}
+      {apps?.length === 0 && <p className="muted center-text">No hay aplicaciones abiertas.</p>}
+      {note && <p className="notice ok">{note}</p>}
+      <ul className="apps-list">
+        {apps?.map((a) => (
+          <li key={a.pid}>
+            <span className="app-badge" aria-hidden>{label(a).slice(0, 1).toUpperCase()}</span>
+            <span className="grow">
+              <strong>{label(a)}</strong>
+              <small className="muted">{a.title !== label(a) ? `${a.title} · ` : ""}{gb(a.memory_bytes)}</small>
+              {stuck?.pid === a.pid && (
+                <span className="app-stuck">No se ha cerrado: puede estar preguntando si guardar cambios.
+                  <button className="link danger-text" onClick={() => setConfirmForce(a)}>Forzar cierre</button></span>
+              )}
+            </span>
+            <button className="btn small" disabled={busy !== null} onClick={() => close(a, false)}>
+              {busy === a.pid ? <span className="spinner" /> : "Cerrar"}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {confirmForce && (
+        <Sheet title={`¿Forzar el cierre de ${label(confirmForce)}?`} onClose={() => setConfirmForce(null)}>
+          <p className="muted">Se cerrará al momento y <b>se perderá todo lo que no esté guardado</b> en esa aplicación.</p>
+          <button className="btn danger-fill" onClick={() => { const a = confirmForce; setConfirmForce(null); close(a, true); }}>Forzar cierre</button>
+          <button className="btn" onClick={() => setConfirmForce(null)}>Cancelar</button>
+        </Sheet>
+      )}
+    </Sheet>
   );
 }
 

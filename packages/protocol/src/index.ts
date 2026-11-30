@@ -10,7 +10,7 @@ export const COMMAND_TTL_MS = 60_000;
 export const HEARTBEAT = '{"type":"HEARTBEAT"}';
 export const HEARTBEAT_ACK = '{"type":"HEARTBEAT_ACK"}';
 
-export const OPERATIONS = ["SHUTDOWN", "RESTART", "SLEEP", "GET_STATUS", "GET_METRICS", "GET_SYSTEM_INFO"] as const;
+export const OPERATIONS = ["SHUTDOWN", "RESTART", "SLEEP", "GET_STATUS", "GET_METRICS", "GET_SYSTEM_INFO", "LIST_APPS", "CLOSE_APP"] as const;
 export type Operation = (typeof OPERATIONS)[number];
 export const CONFIRM_REQUIRED: readonly Operation[] = ["SHUTDOWN", "RESTART"];
 
@@ -40,7 +40,19 @@ export interface Metrics {
   disks: { name: string; total_bytes: number; free_bytes: number }[] | null;
 }
 
-export type CommandRequest = Envelope<"COMMAND_REQUEST", { operation: Operation; expires_at: string }>;
+/** CLOSE_APP: pid from a LIST_APPS result; force=false asks the app to close (it may ask to save), true kills it. */
+export type CommandParams = { pid: number; force: boolean } | null;
+export type CommandRequest = Envelope<"COMMAND_REQUEST", { operation: Operation; expires_at: string; params?: CommandParams }>;
+
+/** Validates params for an operation; returns the canonical params or undefined when invalid. */
+export function parseParams(operation: Operation, raw: unknown): CommandParams | undefined {
+  if (operation !== "CLOSE_APP") return raw == null ? null : undefined;
+  if (typeof raw !== "object" || raw === null) return undefined;
+  const { pid, force } = raw as Record<string, unknown>;
+  if (!Number.isInteger(pid) || (pid as number) <= 4 || (pid as number) > 0x7fffffff) return undefined; // 0 and 4 are System
+  if (force !== undefined && typeof force !== "boolean") return undefined;
+  return { pid: pid as number, force: force === true };
+}
 
 /** Status transitions an agent message may perform, and which current states it may advance from. */
 export const TRANSITIONS: Record<string, { to: CommandStatus; from: CommandStatus[]; stamp: string }> = {
@@ -94,10 +106,10 @@ export function validateAgentMessage(raw: string, deviceId: string, now = Date.n
   return { ok: true, msg: m as unknown as Envelope<AgentMessageType> };
 }
 
-export function commandRequest(deviceId: string, commandId: string, operation: Operation, expiresAt: string): CommandRequest {
+export function commandRequest(deviceId: string, commandId: string, operation: Operation, expiresAt: string, params: CommandParams = null): CommandRequest {
   return {
     message_id: crypto.randomUUID(), protocol_version: PROTOCOL_VERSION, device_id: deviceId,
     command_id: commandId, timestamp: new Date().toISOString(), type: "COMMAND_REQUEST",
-    payload: { operation, expires_at: expiresAt },
+    payload: { operation, expires_at: expiresAt, ...(params ? { params } : {}) },
   };
 }

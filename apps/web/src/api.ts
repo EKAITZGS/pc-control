@@ -16,7 +16,23 @@ export type Status = {
 };
 export type Command = {
   id: string; device_id: string; operation: string; status: string; created_at: string; error: string | null;
+  result?: Record<string, unknown> | null;
 };
+export type OpenApp = { pid: number; name: string; title: string; description: string | null; memory_bytes: number };
+
+/** Sends an order and follows it until the agent reports a final state (the API only knows it was sent). */
+export async function runCommand(deviceId: string, operation: string, opts: { params?: object; confirm?: boolean } = {}): Promise<Command> {
+  let c = await api<Command>(`/api/devices/${deviceId}/commands`, {
+    method: "POST", headers: { "Idempotency-Key": crypto.randomUUID() },
+    body: JSON.stringify({ operation, confirm: opts.confirm ?? false, params: opts.params }),
+  });
+  for (let i = 0; i < 50 && !["COMPLETED", "FAILED", "EXPIRED"].includes(c.status); i++) {
+    await new Promise((r) => setTimeout(r, 400));
+    const { data } = await supabase.from("commands").select("id,device_id,operation,status,created_at,error,result").eq("id", c.id).single();
+    if (data) c = data as Command;
+  }
+  return c;
+}
 export type Schedule = {
   id: string; device_id: string; operation: "SHUTDOWN" | "RESTART" | "SLEEP"; kind: "once" | "weekly";
   time_of_day: string | null; days: number[] | null; timezone: string; next_run_at: string | null;
@@ -39,12 +55,15 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 // ---------- formatting (es-ES) ----------
 export const OP_LABEL: Record<string, string> = {
   SHUTDOWN: "Apagar", RESTART: "Reiniciar", SLEEP: "Suspender", GET_STATUS: "Estado", GET_METRICS: "Métricas", GET_SYSTEM_INFO: "Información",
+  LIST_APPS: "Aplicaciones", CLOSE_APP: "Cerrar aplicación",
 };
 const ERRORS: Record<string, string> = {
   DEVICE_OFFLINE: "El ordenador no está conectado", TIMEOUT: "El ordenador no respondió a tiempo", RATE_LIMITED: "Demasiadas peticiones, espera un minuto",
   DEVICE_LIMIT: "Has llegado al límite de ordenadores de tu plan", SLEEP_NOT_SUPPORTED: "Este equipo no admite suspensión",
   SCHEDULE_LIMIT: "Has llegado al máximo de 20 automatizaciones", SCHEDULE_IN_PAST: "Esa hora ya ha pasado, crea una nueva",
   INVALID_TIME: "Hora no válida", EXPIRED: "La orden caducó", DEVICE_UNLINKED: "El ordenador se desvinculó",
+  NO_USER_SESSION: "No hay nadie con la sesión iniciada en Windows", APP_PROTECTED: "Esta aplicación está protegida y no se puede cerrar desde aquí",
+  OPERATION_NOT_ALLOWED: "Actualiza el agente del PC a la versión 0.2 o superior", INVALID_PARAMS: "Petición no válida",
 };
 export const errText = (e: string | null | undefined) => (e ? ERRORS[e] ?? e : "");
 export const DAY_SHORT = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];

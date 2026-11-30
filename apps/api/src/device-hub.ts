@@ -1,6 +1,6 @@
 import { DurableObject } from "cloudflare:workers";
 import {
-  AUTH_MAX_SKEW_MS, HEARTBEAT, HEARTBEAT_ACK, TRANSITIONS, commandRequest, validateAgentMessage, type Operation,
+  AUTH_MAX_SKEW_MS, HEARTBEAT, HEARTBEAT_ACK, TRANSITIONS, commandRequest, validateAgentMessage, type CommandParams, type Operation,
 } from "@pc-control/protocol";
 import { db, patch, type SupabaseEnv } from "./supabase";
 
@@ -87,7 +87,7 @@ export class DeviceHub extends DurableObject<SupabaseEnv> {
     return new Response(null, { status: 101, webSocket: client });
   }
 
-  private async send(cmd: { id: string; device_id: string; operation: Operation; expires_at: string }) {
+  private async send(cmd: { id: string; device_id: string; operation: Operation; expires_at: string; params?: CommandParams }) {
     await this.ctx.storage.put("deviceId", cmd.device_id);
     const ws = this.ctx.getWebSockets()[0];
     const fail = async (error: string) => {
@@ -100,7 +100,7 @@ export class DeviceHub extends DurableObject<SupabaseEnv> {
     // Mark SENT before sending, so the agent's acks can never arrive ahead of it.
     await patch(this.env, `commands?id=eq.${cmd.id}&status=eq.PENDING`, { status: "SENT", sent_at: new Date().toISOString() });
     try {
-      ws.send(JSON.stringify(commandRequest(cmd.device_id, cmd.id, cmd.operation, cmd.expires_at)));
+      ws.send(JSON.stringify(commandRequest(cmd.device_id, cmd.id, cmd.operation, cmd.expires_at, cmd.params ?? null)));
     } catch {
       return fail("DEVICE_OFFLINE");
     }

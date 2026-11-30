@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { validateAgentMessage, isOperation } from "../src/index";
+import { validateAgentMessage, isOperation, parseParams } from "../src/index";
+
+describe("parseParams", () => {
+  it("CLOSE_APP needs a real pid", () => {
+    expect(parseParams("CLOSE_APP", { pid: 1234 })).toEqual({ pid: 1234, force: false });
+    expect(parseParams("CLOSE_APP", { pid: 1234, force: true })).toEqual({ pid: 1234, force: true });
+    expect(parseParams("CLOSE_APP", { pid: 4 })).toBeUndefined();
+    expect(parseParams("CLOSE_APP", { pid: "1234" })).toBeUndefined();
+    expect(parseParams("CLOSE_APP", { pid: 1234, force: "yes" })).toBeUndefined();
+    expect(parseParams("CLOSE_APP", null)).toBeUndefined();
+  });
+  it("other operations take no params", () => {
+    expect(parseParams("LIST_APPS", undefined)).toBeNull();
+    expect(parseParams("SHUTDOWN", { pid: 1 })).toBeUndefined();
+  });
+});
 
 const DEV = "11111111-1111-4111-8111-111111111111";
 const msg = (over: Record<string, unknown> = {}) => JSON.stringify({

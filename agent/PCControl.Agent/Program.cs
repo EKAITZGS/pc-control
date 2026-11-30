@@ -18,13 +18,30 @@ switch (args.FirstOrDefault()?.ToLowerInvariant())
         RestartIfInstalled();
         return 0;
 
+    // Helper mode: launched by the service inside the signed-in user's session (see UserSession). Fixed arguments only.
+    case "apps":
+        Console.Write(Apps.ListJson());
+        return 0;
+    case "close":
+        if (args.Length < 2 || !int.TryParse(args[1], out var closePid) || closePid <= 4) return Fail("Usage: close <pid>");
+        Console.Write(Apps.PostClose(closePid));
+        return 0;
+
     case "install":
         RequireAdmin();
         // Service runs from Program Files (admin-only writable), not from wherever the download landed.
         var installDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PCControl");
         var exe = Path.Combine(installDir, "PCControl.Agent.exe");
         Directory.CreateDirectory(installDir);
-        if (!string.Equals(Environment.ProcessPath, exe, StringComparison.OrdinalIgnoreCase)) File.Copy(Environment.ProcessPath!, exe, overwrite: true);
+        bool upgrading = Sc($"query {ServiceName}", ignoreErrors: true, quiet: true) == 0;
+        if (upgrading) StopService(); // update in place: identity in ProgramData is kept
+        if (!string.Equals(Environment.ProcessPath, exe, StringComparison.OrdinalIgnoreCase)) CopyWithRetry(Environment.ProcessPath!, exe);
+        if (upgrading)
+        {
+            Sc($"start {ServiceName}", ignoreErrors: true);
+            Console.WriteLine($"Updated to {Machine.AgentVersion}.");
+            return 0;
+        }
         Sc($"create {ServiceName} binPath= \"{exe}\" start= delayed-auto DisplayName= \"PC CONTROL Agent\"");
         Sc($"description {ServiceName} \"Remote power control and monitoring for PC CONTROL.\"");
         Sc($"failure {ServiceName} reset= 86400 actions= restart/5000/restart/30000/restart/60000");
@@ -68,6 +85,30 @@ static void RequireAdmin()
     if (new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator)) return;
     Console.Error.WriteLine("Run this from an administrator terminal.");
     Environment.Exit(1);
+}
+
+static void StopService()
+{
+    Sc($"stop {ServiceName}", ignoreErrors: true, quiet: true);
+    for (int i = 0; i < 40; i++) // wait up to 20 s for the process to release the exe
+    {
+        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "sc.exe"), $"query {ServiceName}")
+            { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true };
+        using var p = Process.Start(psi)!;
+        var output = p.StandardOutput.ReadToEnd();
+        p.WaitForExit();
+        if (output.Contains("STOPPED") || output.Contains(": 1 ")) return; // state 1 = STOPPED in any UI language
+        Thread.Sleep(500);
+    }
+}
+
+static void CopyWithRetry(string from, string to)
+{
+    for (int i = 0; ; i++)
+    {
+        try { File.Copy(from, to, overwrite: true); return; }
+        catch (IOException) when (i < 20) { Thread.Sleep(500); }
+    }
 }
 
 // A running service must reconnect with the new identity.

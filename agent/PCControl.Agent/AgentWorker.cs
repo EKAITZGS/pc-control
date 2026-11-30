@@ -11,7 +11,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
 {
     const string Heartbeat = "{\"type\":\"HEARTBEAT\"}", HeartbeatAck = "{\"type\":\"HEARTBEAT_ACK\"}";
     static readonly TimeSpan HeartbeatEvery = TimeSpan.FromSeconds(30), MetricsEvery = TimeSpan.FromSeconds(60);
-    static readonly HashSet<string> Operations = ["SHUTDOWN", "RESTART", "SLEEP", "GET_STATUS", "GET_METRICS", "GET_SYSTEM_INFO"];
+    static readonly HashSet<string> Operations = ["SHUTDOWN", "RESTART", "SLEEP", "GET_STATUS", "GET_METRICS", "GET_SYSTEM_INFO", "LIST_APPS", "CLOSE_APP"];
 
     readonly SemaphoreSlim _send = new(1, 1);
     readonly Queue<Guid> _seenOrder = new();
@@ -139,6 +139,13 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
                     await SendAsync(ws, Envelope("METRICS_UPDATE", null, result.DeepClone().AsObject()), ct);
                     break;
                 case "GET_SYSTEM_INFO": result = Machine.SystemInfo(); break;
+                case "LIST_APPS": result = Apps.List(); break;
+                case "CLOSE_APP":
+                    var prm = m["payload"]?["params"];
+                    var pid = prm?["pid"]?.GetValueKind() == JsonValueKind.Number ? (int?)prm["pid"] : null;
+                    if (pid is not > 4) { await Fail(ws, commandId, "INVALID_PARAMS", ct); return; }
+                    result = await Apps.CloseAsync(pid.Value, prm?["force"]?.GetValueKind() == JsonValueKind.True);
+                    break;
                 default:
                     // Power ops: report acceptance first; the connection dies with the machine.
                     await SendAsync(ws, Envelope("COMMAND_COMPLETED", commandId, new JsonObject { ["result"] = new JsonObject { ["accepted"] = true } }), ct);

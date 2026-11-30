@@ -1,4 +1,4 @@
-import { COMMAND_TTL_MS, CONFIRM_REQUIRED, isOperation, isUuid } from "@pc-control/protocol";
+import { COMMAND_TTL_MS, CONFIRM_REQUIRED, isOperation, isUuid, parseParams, type CommandParams } from "@pc-control/protocol";
 import { isValidPublicKey, newPairingCode, normalizePairingCode, sha256Hex, verifyAgentSignature, verifyUser } from "./auth";
 import { DeviceHub } from "./device-hub";
 import { isTimeZone, nextWeeklyRun } from "./schedule";
@@ -162,10 +162,13 @@ async function route(req: Request, env: Env): Promise<Response> {
     const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
     const operation = b?.operation;
     if (!isOperation(operation)) return err(400, "INVALID_OPERATION");
-    if (CONFIRM_REQUIRED.includes(operation) && b?.confirm !== true) return err(400, "CONFIRMATION_REQUIRED");
+    const params = parseParams(operation, b?.params);
+    if (params === undefined) return err(400, "INVALID_PARAMS");
+    // Force-closing an app loses unsaved work, so it needs the same explicit confirmation as a shutdown.
+    if ((CONFIRM_REQUIRED.includes(operation) || params?.force) && b?.confirm !== true) return err(400, "CONFIRMATION_REQUIRED");
     const idem = req.headers.get("Idempotency-Key");
     if (idem !== null && !/^[\w-]{8,64}$/.test(idem)) return err(400, "INVALID_IDEMPOTENCY_KEY");
-    return createCommand(env, userId, deviceId, operation, { idem });
+    return createCommand(env, userId, deviceId, operation, { idem, params });
   }
 
   return err(405, "METHOD_NOT_ALLOWED");
@@ -179,12 +182,12 @@ async function ownsDevice(env: Env, userId: string, deviceId: string): Promise<b
 
 /** Records the order, hands it to the device's Durable Object, returns the order with its new status. */
 async function createCommand(env: Env, userId: string, deviceId: string, operation: string,
-  opts: { idem?: string | null; scheduleId?: string }): Promise<Response> {
+  opts: { idem?: string | null; scheduleId?: string; params?: CommandParams }): Promise<Response> {
   if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
   const ins = await db(env, "commands", {
     method: "POST", headers: { Prefer: "return=representation" },
     body: JSON.stringify({
-      user_id: userId, device_id: deviceId, operation, client_request_id: opts.idem ?? null, schedule_id: opts.scheduleId ?? null,
+      user_id: userId, device_id: deviceId, operation, client_request_id: opts.idem ?? null, schedule_id: opts.scheduleId ?? null, params: opts.params ?? null,
       expires_at: new Date(Date.now() + COMMAND_TTL_MS).toISOString(),
     }),
   });
