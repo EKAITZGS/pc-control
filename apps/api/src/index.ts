@@ -1,12 +1,13 @@
 import { COMMAND_TTL_MS, CONFIRM_REQUIRED, isOperation, isUuid, parseParams, type CommandParams } from "@pc-control/protocol";
 import { isValidPublicKey, newPairingCode, normalizePairingCode, sha256Hex, verifyAgentSignature, verifyUser } from "./auth";
 import { DeviceHub } from "./device-hub";
+import { notify, parseSettingsPatch, PUSH_HOSTS, type PushEnv } from "./parental";
 import { isTimeZone, nextWeeklyRun } from "./schedule";
 import { db, patch, type SupabaseEnv } from "./supabase";
 
 export { DeviceHub };
 
-interface Env extends SupabaseEnv {
+interface Env extends PushEnv {
   DEVICE_HUB: DurableObjectNamespace<DeviceHub>;
   ALLOWED_ORIGIN: string;
   USER_LIMITER: RateLimit;
@@ -92,6 +93,22 @@ async function route(req: Request, env: Env): Promise<Response> {
     });
   }
 
+  // Service worker → text of the newest notification for that phone. The id (sha256 of the push endpoint) is the
+  // only key: it never leaves that phone and the endpoint is secret. Answers the oldest not-yet-shown one.
+  if (pathname === "/api/push/next" && req.method === "GET") {
+    if (!(await env.AGENT_LIMITER.limit({ key: `push:${ip}` })).success) return err(429, "RATE_LIMITED");
+    const id = new URL(req.url).searchParams.get("id") ?? "";
+    if (!/^[0-9a-f]{32}$/.test(id)) return err(400, "INVALID_REQUEST");
+    const sres = await db(env, `push_subscriptions?id=eq.${id}&select=user_id,last_seen_at`);
+    const [sub] = sres.ok ? ((await sres.json()) as { user_id: string; last_seen_at: string }[]) : [];
+    if (!sub) return Response.json({});
+    const nres = await db(env, `notifications?user_id=eq.${sub.user_id}&created_at=gt.${encodeURIComponent(sub.last_seen_at)}&select=title,body,created_at&order=created_at.asc&limit=1`);
+    const [n] = nres.ok ? ((await nres.json()) as { title: string; body: string; created_at: string }[]) : [];
+    if (!n) return Response.json({});
+    await db(env, `push_subscriptions?id=eq.${id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ last_seen_at: n.created_at }) });
+    return Response.json({ title: n.title, body: n.body });
+  }
+
   // ---------- User endpoints (Supabase session) ----------
   if (!pathname.startsWith("/api/")) return err(404, "NOT_FOUND");
   const userId = await verifyUser(req, env.SUPABASE_URL);
@@ -107,6 +124,22 @@ async function route(req: Request, env: Env): Promise<Response> {
     });
     if (!res.ok) throw new Error(`pairing insert failed: ${res.status} ${await res.text()}`);
     return Response.json({ code, expires_at }, { status: 201 });
+  }
+
+  if (pathname === "/api/push/subscribe" && req.method === "POST") {
+    const endpoint = ((await req.json().catch(() => null)) as { endpoint?: unknown } | null)?.endpoint;
+    let host = "";
+    try { host = typeof endpoint === "string" && endpoint.length <= 1024 && endpoint.startsWith("https://") ? new URL(endpoint).hostname : ""; } catch { /* invalid */ }
+    if (!PUSH_HOSTS.test(host)) return err(400, "INVALID_REQUEST");
+    const id = (await sha256Hex(endpoint as string)).slice(0, 32);
+    const res = await db(env, "push_subscriptions?on_conflict=id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
+      body: JSON.stringify({ id, user_id: userId, endpoint, last_seen_at: new Date().toISOString() }) });
+    if (!res.ok) throw new Error(`push subscribe failed: ${res.status} ${await res.text()}`);
+    return Response.json({ id }, { status: 201 });
+  }
+  if (pathname === "/api/push/test" && req.method === "POST") {
+    await notify(env, userId, null, "Avisos activados", "Así te llegarán los avisos de PC CONTROL.");
+    return new Response(null, { status: 204 });
   }
 
   if (pathname === "/api/schedules" && req.method === "POST") return createSchedule(env, userId, (await req.json().catch(() => null)) as Record<string, unknown> | null);
@@ -138,10 +171,25 @@ async function route(req: Request, env: Env): Promise<Response> {
     return ((await res.json()) as unknown[]).length ? new Response(null, { status: 204 }) : err(404, "NOT_FOUND");
   }
 
-  const m = pathname.match(/^\/api\/devices\/([^/]+)(\/commands|\/metrics|\/screen)?$/);
+  const m = pathname.match(/^\/api\/devices\/([^/]+)(\/commands|\/metrics|\/screen|\/settings|\/usage)?$/);
   if (!m || !isUuid(m[1])) return err(404, "NOT_FOUND");
   const deviceId = m[1];
 
+  if (m[2] === "/settings" && req.method === "PATCH") {
+    const parsed = parseSettingsPatch(await req.json().catch(() => null));
+    if ("error" in parsed) return err(400, parsed.error);
+    const res = await db(env, `device_settings?device_id=eq.${deviceId}&user_id=eq.${userId}&select=*,devices(name)`, {
+      method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ ...parsed.patch, updated_at: new Date().toISOString() }) });
+    if (!res.ok) throw new Error(`settings update failed: ${res.status} ${await res.text()}`);
+    const [row] = (await res.json()) as unknown[];
+    if (!row) return err(404, "NOT_FOUND");
+    await hub(env, deviceId).fetch("https://hub/settings", { method: "POST", body: JSON.stringify(row) });
+    return Response.json(row);
+  }
+  if (m[2] === "/usage" && req.method === "GET") {
+    if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
+    return hub(env, deviceId).fetch(`https://hub/usage?days=${Number(new URL(req.url).searchParams.get("days")) || 7}`);
+  }
   if (m[2] === "/screen" && req.method === "GET") {
     if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
     return hub(env, deviceId).fetch("https://hub/screen");

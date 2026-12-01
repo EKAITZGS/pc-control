@@ -35,6 +35,12 @@ switch (args.FirstOrDefault()?.ToLowerInvariant() ?? (WindowsServiceHelpers.IsWi
     case "screen":
         try { Console.Write(ScreenCapture.CaptureJson()); return 0; }
         catch { return 1; } // empty output tells the service the screen could not be read
+    case "lock":
+        Parental.LockNow();
+        return 0;
+    case "foreground":
+        Console.Write(Parental.ForegroundJson());
+        return 0;
     case "shortcuts":
         Console.Write(StartMenu.ListJson());
         return 0;

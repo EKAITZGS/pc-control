@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
   AppWindow, CalendarClock, CalendarDays, Check, ChevronRight, Clock, Copy, Cpu, Download, Ellipsis, HardDrive, Info, LogOut,
-  MemoryStick, Monitor, MonitorPlay, Rocket, Moon, Pencil, Play, Plus, Power, RotateCw, Thermometer, Timer, Trash2,
+  MemoryStick, Monitor, MonitorPlay, Rocket, ShieldCheck, Moon, Pencil, Play, Plus, Power, RotateCw, Thermometer, Timer, Trash2,
 } from "lucide-react";
 import type { Session } from "@supabase/supabase-js";
 import {
@@ -167,6 +167,11 @@ function DeviceDetailInner({ data, device, go, confirm, setConfirm, menu, setMen
         <button className="card apps-entry" disabled={!on} onClick={() => setScreen(true)}>
           <MonitorPlay size={24} className="accent" />
           <span className="grow"><strong>Ver pantalla</strong><small className="muted">Solo ver lo que hay en el PC, sin manejarlo</small></span>
+          <ChevronRight size={20} className="muted" />
+        </button>
+        <button className="card apps-entry" onClick={() => go(`/parental/${device.id}`)}>
+          <ShieldCheck size={24} className="accent" />
+          <span className="grow"><strong>Control parental</strong><small className="muted">Bloqueo, horario, tiempo de juego y avisos</small></span>
           <ChevronRight size={20} className="muted" />
         </button>
         <button className="card apps-entry" disabled={!on} onClick={() => setLaunch(true)}>

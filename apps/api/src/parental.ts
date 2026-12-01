@@ -1,0 +1,103 @@
+import type { AgentPolicy } from "@pc-control/protocol";
+import { isTimeZone } from "./schedule";
+import { db, type SupabaseEnv } from "./supabase";
+
+export type Settings = {
+  device_id: string; user_id: string; timezone: string; locked: boolean; tracking: boolean;
+  notify_game_start: boolean; notify_game_minutes: number | null; daily_game_limit: number | null;
+  allowed_from: string | null; allowed_to: string | null; notify_night: boolean; night_from: string; night_to: string;
+  notify_unlock_attempt: boolean; games_extra: string[]; games_ignored: string[];
+  devices?: { name: string } | null;
+};
+
+// ---------- settings sent by the phone ----------
+
+const TIME = /^([01]\d|2[0-3]):[0-5]\d(:00)?$/;
+const EXE = /^[\w .()+-]{1,116}\.exe$/i;
+const BOOLS = ["locked", "tracking", "notify_game_start", "notify_night", "notify_unlock_attempt"] as const;
+const MINUTES = ["notify_game_minutes", "daily_game_limit"] as const;
+
+/** Validates a partial update from the phone; returns the clean patch or an error code. Unknown keys are rejected. */
+export function parseSettingsPatch(raw: unknown): { patch: Record<string, unknown> } | { error: string } {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return { error: "INVALID_REQUEST" };
+  const patch: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if ((BOOLS as readonly string[]).includes(k)) { if (typeof v !== "boolean") return { error: "INVALID_REQUEST" }; patch[k] = v; }
+    else if ((MINUTES as readonly string[]).includes(k)) {
+      if (v !== null && !(Number.isInteger(v) && (v as number) >= 15 && (v as number) <= 720)) return { error: "INVALID_MINUTES" };
+      patch[k] = v;
+    } else if (["allowed_from", "allowed_to", "night_from", "night_to"].includes(k)) {
+      if (v === null && k.startsWith("allowed")) patch[k] = null;
+      else if (typeof v === "string" && TIME.test(v)) patch[k] = v.slice(0, 5);
+      else return { error: "INVALID_TIME" };
+    } else if (k === "timezone") { if (!isTimeZone(v)) return { error: "INVALID_TIMEZONE" }; patch[k] = v; }
+    else if (k === "games_extra" || k === "games_ignored") {
+      if (!Array.isArray(v) || v.length > 50 || !v.every((x) => typeof x === "string" && EXE.test(x))) return { error: "INVALID_REQUEST" };
+      patch[k] = [...new Set(v.map((x: string) => x.toLowerCase()))];
+    } else return { error: "INVALID_REQUEST" };
+  }
+  if (("allowed_from" in patch) !== ("allowed_to" in patch) || (patch.allowed_from === null) !== (patch.allowed_to === null))
+    return { error: "INVALID_TIME" }; // the allowed window is set or cleared as a pair
+  if (!Object.keys(patch).length) return { error: "INVALID_REQUEST" };
+  return { patch };
+}
+
+// ---------- local time ----------
+
+/** Local calendar day ("YYYY-MM-DD") and minute of the day in a time zone. */
+export function localParts(tz: string, at = new Date()) {
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-CA", { timeZone: tz, year: "numeric", month: "2-digit", day: "2-digit",
+    hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(at).map((x) => [x.type, x.value]));
+  return { day: `${p.year}-${p.month}-${p.day}`, minute: Number(p.hour) * 60 + Number(p.minute) };
+}
+
+const toMin = (t: string) => Number(t.slice(0, 2)) * 60 + Number(t.slice(3, 5));
+/** Is minute m inside [from, to)? Windows may cross midnight (23:00 → 07:00). */
+export function inWindow(m: number, from: string, to: string) {
+  const a = toMin(from), b = toMin(to);
+  return a === b ? true : a < b ? m >= a && m < b : m >= a || m < b;
+}
+
+/** What the PC must enforce right now. Manual lock wins, then the allowed hours, then the daily game limit. */
+export function computePolicy(s: Settings, minute: number, gameMinutesToday: number): AgentPolicy {
+  const base = { tracking: s.tracking, games_extra: s.games_extra, games_ignored: s.games_ignored };
+  if (s.locked) return { ...base, lock: true, reason: "MANUAL" };
+  if (s.allowed_from && s.allowed_to && !inWindow(minute, s.allowed_from, s.allowed_to)) return { ...base, lock: true, reason: "SCHEDULE" };
+  if (s.tracking && s.daily_game_limit && gameMinutesToday >= s.daily_game_limit) return { ...base, lock: true, reason: "LIMIT" };
+  return { ...base, lock: false, reason: null };
+}
+
+// ---------- notifications ----------
+
+export interface PushEnv extends SupabaseEnv { VAPID_PRIVATE_JWK?: string; VAPID_PUBLIC_KEY?: string; ALLOWED_ORIGIN: string }
+
+const b64u = (buf: ArrayBuffer | Uint8Array) =>
+  btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+const enc = new TextEncoder();
+
+// Only real browser push services (an endpoint is a URL the server will POST to).
+export const PUSH_HOSTS = /^(([a-z0-9-]+\.)*push\.apple\.com|fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|([a-z0-9-]+\.)*notify\.windows\.com)$/;
+
+/** Payload-less Web Push ("tickle", same as MI-GYM): the service worker then asks /api/push/next for the text. */
+async function tickle(env: PushEnv, endpoint: string): Promise<number> {
+  if (!env.VAPID_PRIVATE_JWK || !env.VAPID_PUBLIC_KEY) return 0;
+  const head = b64u(enc.encode(JSON.stringify({ typ: "JWT", alg: "ES256" })));
+  const claims = b64u(enc.encode(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: env.ALLOWED_ORIGIN })));
+  const key = await crypto.subtle.importKey("jwk", JSON.parse(env.VAPID_PRIVATE_JWK), { name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
+  const sig = await crypto.subtle.sign({ name: "ECDSA", hash: "SHA-256" }, key, enc.encode(`${head}.${claims}`));
+  const res = await fetch(endpoint, { method: "POST", headers: {
+    Authorization: `vapid t=${head}.${claims}.${b64u(sig)}, k=${env.VAPID_PUBLIC_KEY}`, TTL: "86400", Urgency: "high", "Content-Length": "0" } });
+  return res.status;
+}
+
+/** Stores the notification (history in the app) and wakes every phone the user enabled. */
+export async function notify(env: PushEnv, userId: string, deviceId: string | null, title: string, body: string) {
+  const res = await db(env, "notifications", { method: "POST", headers: { Prefer: "return=minimal" },
+    body: JSON.stringify({ user_id: userId, device_id: deviceId, title: title.slice(0, 80), body: body.slice(0, 240) }) });
+  if (!res.ok) return console.error("notification insert failed", res.status, await res.text());
+  const subs = await db(env, `push_subscriptions?user_id=eq.${userId}&select=id,endpoint`);
+  for (const s of subs.ok ? ((await subs.json()) as { id: string; endpoint: string }[]) : []) {
+    const status = await tickle(env, s.endpoint).catch(() => 0);
+    if (status === 404 || status === 410) await db(env, `push_subscriptions?id=eq.${s.id}`, { method: "DELETE" }); // phone unsubscribed
+  }
+}

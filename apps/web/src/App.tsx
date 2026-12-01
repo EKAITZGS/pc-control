@@ -5,6 +5,7 @@ import { supabase } from "./api";
 import { Auth, NewPassword } from "./Auth";
 import { useData, useOnline, useRoute } from "./data";
 import { AddDevice, Automations, Dashboard, DeviceDetail, Devices, Monitoring, Profile } from "./screens";
+import { Parental } from "./Parental";
 import { Logo } from "./ui";
 
 export default function App() {
@@ -44,7 +45,7 @@ function Shell({ session }: { session: Session }) {
   const [route, go] = useRoute();
   const [section, id] = route;
   const name = data.profile?.display_name || (session.user.email ?? "").split("@")[0];
-  const active = section === "add" ? "devices" : section ?? "";
+  const active = section === "add" || section === "parental" ? "devices" : section ?? "";
 
   let screen;
   switch (section) {
@@ -53,6 +54,7 @@ function Shell({ session }: { session: Session }) {
     case "automations": screen = <Automations data={data} />; break;
     case "profile": screen = <Profile data={data} session={session} name={name} />; break;
     case "add": screen = <AddDevice data={data} go={go} />; break;
+    case "parental": screen = id ? <Parental data={data} id={id} /> : <Devices data={data} go={go} />; break;
     default: screen = <Dashboard data={data} name={name} go={go} />;
   }
 

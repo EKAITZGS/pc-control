@@ -16,6 +16,20 @@ public static class UserSession
 
     public static uint ActiveSessionId => WTSGetActiveConsoleSessionId();
 
+    /// <summary>true when someone is signed in at the screen and the session is not locked.</summary>
+    public static bool IsUnlocked()
+    {
+        uint session = WTSGetActiveConsoleSessionId();
+        if (session == 0xFFFFFFFF || !WTSQuerySessionInformation(IntPtr.Zero, session, 25 /*WTSSessionInfoEx*/, out var buf, out _)) return false;
+        try
+        {
+            // WTSINFOEXW { DWORD Level; WTSINFOEX_LEVEL1_W Data (8-aligned) { ULONG SessionId; int SessionState; LONG SessionFlags; ... } }
+            if (Marshal.ReadInt32(buf, 0) != 1) return false;
+            return Marshal.ReadInt32(buf, 12) == 0 /*WTSActive*/ && Marshal.ReadInt32(buf, 16) == 1 /*WTS_SESSIONSTATE_UNLOCK*/;
+        }
+        finally { WTSFreeMemory(buf); }
+    }
+
     public static string Run(string args, TimeSpan timeout)
     {
         var exe = Environment.ProcessPath!;
@@ -90,6 +104,8 @@ public static class UserSession
     }
 
     [DllImport("kernel32.dll")] static extern uint WTSGetActiveConsoleSessionId();
+    [DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSQuerySessionInformation(IntPtr server, uint session, int infoClass, out IntPtr buffer, out int bytes);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr memory);
     [DllImport("wtsapi32.dll", SetLastError = true)] static extern bool WTSQueryUserToken(uint session, out IntPtr token);
     [DllImport("userenv.dll", SetLastError = true)] static extern bool CreateEnvironmentBlock(out IntPtr env, IntPtr token, bool inherit);
     [DllImport("userenv.dll")] static extern bool DestroyEnvironmentBlock(IntPtr env);

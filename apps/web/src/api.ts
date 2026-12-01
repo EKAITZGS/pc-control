@@ -5,6 +5,8 @@ const SUPABASE_URL = "https://pwpivkgtgcrtkgzukitj.supabase.co";
 const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_7QyrKhHy0vlplyG_2MSyBw_Mc6aarxJ";
 
 export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
+// Public half of the Web Push (VAPID) key pair; the private half is a Worker secret.
+export const VAPID_PUBLIC_KEY = "BKzY5s6RKmAMcqY3y5w3SBjdzPX5qJHK-0OWiai41NcmxsJxoQ4RVSnlRWVqBb8Xt8RJVteyW7QTCh0BWPnykgA";
 export const AGENT_DOWNLOAD = "https://github.com/EKAITZGS/pc-control/releases/latest";
 
 export type Device = { id: string; name: string; os_version: string | null; created_at: string };
@@ -64,6 +66,7 @@ const ERRORS: Record<string, string> = {
   INVALID_TIME: "Hora no válida", EXPIRED: "La orden caducó", DEVICE_UNLINKED: "El ordenador se desvinculó",
   NO_USER_SESSION: "No hay nadie con la sesión iniciada en Windows", APP_PROTECTED: "Esta aplicación está protegida y no se puede cerrar desde aquí",
   OPERATION_NOT_ALLOWED: "Actualiza el agente del PC a la última versión", INVALID_PARAMS: "Petición no válida",
+  INVALID_MINUTES: "Elige entre 15 minutos y 12 horas", INVALID_TIMEZONE: "Zona horaria no válida",
   APP_NOT_FOUND: "Esa aplicación ya no está en el menú Inicio del PC",
   SCREEN_UNAVAILABLE: "No se puede ver la pantalla: el PC está bloqueado o mostrando un aviso de Windows",
 };

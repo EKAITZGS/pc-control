@@ -289,3 +289,32 @@ img.app-badge { padding: 4px; object-fit: contain; }
 }
 @media (max-width: 360px) { .actions-grid { gap: 8px; } .action { font-size: 12px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* parental control */
+.parental-lock { display: flex; align-items: center; gap: 14px; padding: 16px; margin-top: 8px; }
+.parental-lock.locked { border-color: color-mix(in srgb, var(--red) 55%, transparent); }
+.parental-lock.locked > svg { color: var(--red); }
+.parental-lock strong, .setting-row strong { display: block; font-size: 15px; }
+.parental-lock small, .setting-row small { display: block; margin-top: 2px; line-height: 1.35; }
+.settings-list { padding: 4px 14px; }
+.setting-row { display: flex; align-items: center; gap: 12px; padding: 14px 0; border-bottom: 1px solid var(--border); }
+.setting-row:last-child { border-bottom: 0; }
+.setting-row select { width: auto; min-width: 120px; margin: 0; }
+.time-pair { display: flex; align-items: flex-end; gap: 10px; padding: 0 0 14px 34px; border-bottom: 1px solid var(--border); }
+.time-pair label { flex: 1; font-size: 13px; color: var(--muted); }
+.usage-card { padding: 16px; }
+.usage-totals { display: flex; gap: 24px; }
+.usage-totals span { display: block; font-size: 13px; }
+.usage-totals strong { font-size: 22px; }
+.usage-week { display: flex; gap: 8px; align-items: flex-end; height: 92px; margin: 16px 0 6px; }
+.usage-week > div { flex: 1; display: flex; flex-direction: column; align-items: center; gap: 4px; height: 100%; }
+.usage-week .bars { position: relative; flex: 1; width: 100%; max-width: 28px; }
+.usage-week .bars span { position: absolute; bottom: 0; left: 0; right: 0; border-radius: 4px 4px 0 0; background: var(--surface); }
+.usage-week .bars span.g { background: var(--green); }
+.usage-week small { font-size: 11px; color: var(--muted); text-transform: uppercase; }
+.usage-list { list-style: none; margin: 12px 0 8px; padding: 0; }
+.usage-list button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; text-align: left; border-bottom: 1px solid var(--border); }
+.dot-space { width: 18px; }
+.notes-list { list-style: none; padding: 4px 14px; }
+.notes-list li { display: flex; flex-direction: column; gap: 2px; padding: 12px 0; border-bottom: 1px solid var(--border); }
+.notes-list li:last-child { border-bottom: 0; }

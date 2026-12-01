@@ -151,6 +151,28 @@ try {
   check("LAUNCH_APP never accepts a path or command", (await api(A, `/api/devices/${DEV}/commands`, { method: "POST",
     body: JSON.stringify({ operation: "LAUNCH_APP", params: { id: "C:/Windows/System32/cmd.exe" } }) })).status === 400);
 
+  // Parental control: settings → POLICY to the agent, ACTIVITY → usage, EVENT → notification
+  const lockRes = await api(A, `/api/devices/${DEV}/settings`, { method: "PATCH", body: JSON.stringify({ locked: true, tracking: true, timezone: "Europe/Madrid" }) });
+  check("owner locks the PC from settings", lockRes.status === 200 && (await json(lockRes))?.locked === true, String(lockRes.status));
+  await sleep(800);
+  const policy = inbox.map((t) => JSON.parse(t)).filter((m) => m.type === "POLICY").at(-1);
+  check("agent receives POLICY lock=MANUAL", policy?.payload?.lock === true && policy.payload.reason === "MANUAL" && policy.payload.tracking === true, JSON.stringify(policy));
+  check("invalid settings are rejected", (await api(A, `/api/devices/${DEV}/settings`, { method: "PATCH", body: JSON.stringify({ user_id: B.id }) })).status === 400);
+  check("user B cannot change A's settings", (await api(B, `/api/devices/${DEV}/settings`, { method: "PATCH", body: JSON.stringify({ locked: false }) })).status === 404);
+  ws.send(envelope(DEV, "ACTIVITY", null, { app: "Juego de prueba", exe: "juego.exe", game: true }));
+  ws.send(envelope(DEV, "EVENT", null, { kind: "UNLOCK_ATTEMPT" }));
+  await sleep(2000);
+  const usage = await json(await api(A, `/api/devices/${DEV}/usage?days=1`));
+  check("ACTIVITY is recorded as a game minute", Array.isArray(usage) && usage.some((u) => u.exe === "juego.exe" && u.game === 1 && u.minutes === 1), JSON.stringify(usage));
+  const notes = await json(await rest(A, `notifications?device_id=eq.${DEV}&select=title`));
+  check("unlock attempt creates a notification", Array.isArray(notes) && notes.some((n) => n.title === "Intento de desbloqueo"), JSON.stringify(notes));
+  check("user B cannot see A's notifications (RLS)", (await json(await rest(B, `notifications?device_id=eq.${DEV}`)))?.length === 0);
+  check("push subscribe only accepts real push services", (await api(A, "/api/push/subscribe", { method: "POST", body: JSON.stringify({ endpoint: "https://evil.example.com/x" }) })).status === 400);
+  const unlockRes = await api(A, `/api/devices/${DEV}/settings`, { method: "PATCH", body: JSON.stringify({ locked: false }) });
+  await sleep(800);
+  const policy2 = inbox.map((t) => JSON.parse(t)).filter((m) => m.type === "POLICY").at(-1);
+  check("unlocking sends POLICY lock=false", unlockRes.status === 200 && policy2?.payload?.lock === false, JSON.stringify(policy2));
+
   // Isolation: user B
   const bCmd = await api(B, `/api/devices/${DEV}/commands`, { method: "POST", body: JSON.stringify({ operation: "GET_STATUS" }) });
   check("user B cannot send commands to A's device", bCmd.status === 404);

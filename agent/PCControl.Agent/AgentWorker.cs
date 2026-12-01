@@ -17,6 +17,8 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
     readonly Queue<Guid> _seenOrder = new();
     readonly HashSet<Guid> _seen = [];
     AgentConfig _cfg = null!;
+    volatile ClientWebSocket? _live;           // current connection, for events raised outside it
+    DateTime _lastUnlockEvent = DateTime.MinValue;
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
@@ -24,6 +26,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
         if (cfg is null) { log.LogError("Not paired. Double-click PCControl.Agent.exe and enter a pairing code."); return; }
         _cfg = cfg;
         using var key = Identity.LoadKey();
+        _ = Task.Run(() => LockLoopAsync(stop), stop); // enforced even while offline
 
         var backoff = 1;
         while (!stop.IsCancellationRequested)
@@ -68,6 +71,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
         try { await ws.ConnectAsync(url, connectTimeout.Token); }
         catch (WebSocketException ex) { ex.Data["status"] = (int)ws.HttpStatusCode; throw; }
         log.LogInformation("Connected to {Url} as {Device}", url, _cfg.DeviceId);
+        _live = ws;
 
         using var conn = CancellationTokenSource.CreateLinkedTokenSource(stop);
         var lastAck = DateTime.UtcNow;
@@ -76,12 +80,20 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
         var timers = Task.Run(async () =>
         {
             var nextMetrics = DateTime.UtcNow + MetricsEvery;
+            var nextActivity = DateTime.UtcNow + MetricsEvery;
             while (!conn.IsCancellationRequested)
             {
                 await Task.Delay(HeartbeatEvery, conn.Token);
                 if (DateTime.UtcNow - lastAck > HeartbeatEvery * 2.5) { log.LogWarning("No heartbeat ack, reconnecting"); ws.Abort(); return; }
                 await SendRawAsync(ws, Heartbeat, conn.Token);
                 if (DateTime.UtcNow >= nextMetrics) { await SendAsync(ws, Envelope("METRICS_UPDATE", null, await Machine.MetricsAsync()), conn.Token); nextMetrics = DateTime.UtcNow + MetricsEvery; }
+                // Once a minute, also when tracking is off: the server uses it as its clock for schedules and limits.
+                if (DateTime.UtcNow >= nextActivity)
+                {
+                    var activity = Parental.Current.Tracking ? Parental.Activity() : new JsonObject { ["app"] = null, ["exe"] = null, ["game"] = false };
+                    await SendAsync(ws, Envelope("ACTIVITY", null, activity), conn.Token);
+                    nextActivity = DateTime.UtcNow + MetricsEvery;
+                }
             }
         }, conn.Token);
 
@@ -101,6 +113,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
         }
         finally
         {
+            _live = null;
             conn.Cancel();
             try { await timers; } catch { /* cancelled */ }
         }
@@ -112,6 +125,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
         try
         {
             var m = JsonNode.Parse(text)!.AsObject();
+            if ((string?)m["type"] == "POLICY") { Parental.Apply(m["payload"]); log.LogInformation("Policy: lock={Lock} ({Reason})", Parental.Current.Lock, Parental.Current.Reason); return; }
             if ((string?)m["type"] != "COMMAND_REQUEST" || (int?)m["protocol_version"] != 1) return;
             if (!Guid.TryParse((string?)m["device_id"], out var dev) || dev != _cfg.DeviceId) return;
             if (!Guid.TryParse((string?)m["command_id"], out commandId)) return;
@@ -168,6 +182,24 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
             try { await Fail(ws, commandId, ex.Message.Length > 200 ? ex.Message[..200] : ex.Message, ct); } catch { /* link gone */ }
         }
         catch (Exception ex) { log.LogWarning("Ignored bad server message: {Message}", ex.Message); }
+    }
+
+    /// <summary>Re-locks Windows whenever it gets unlocked while the phone keeps it locked.</summary>
+    async Task LockLoopAsync(CancellationToken stop)
+    {
+        while (!stop.IsCancellationRequested)
+        {
+            try
+            {
+                if (Parental.EnforceLock() && DateTime.UtcNow - _lastUnlockEvent > TimeSpan.FromMinutes(1) && _live is { State: WebSocketState.Open } ws)
+                {
+                    _lastUnlockEvent = DateTime.UtcNow;
+                    await SendAsync(ws, Envelope("EVENT", null, new JsonObject { ["kind"] = "UNLOCK_ATTEMPT" }), stop);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning("Lock loop: {Message}", ex.Message); }
+            try { await Task.Delay(1000, stop); } catch (OperationCanceledException) { return; }
+        }
     }
 
     Task Fail(ClientWebSocket ws, Guid id, string error, CancellationToken ct) =>

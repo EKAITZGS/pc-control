@@ -1,0 +1,219 @@
+import { useEffect, useState, type ReactNode } from "react";
+import { Bell, Gamepad2, Lock, LockOpen, Moon, ShieldCheck } from "lucide-react";
+import { ago, api, errText, supabase, VAPID_PUBLIC_KEY } from "./api";
+import type { Data } from "./data";
+import { Header, Sheet, Toggle } from "./ui";
+
+type Settings = {
+  device_id: string; timezone: string; locked: boolean; tracking: boolean; notify_game_start: boolean;
+  notify_game_minutes: number | null; daily_game_limit: number | null; allowed_from: string | null; allowed_to: string | null;
+  notify_night: boolean; night_from: string; night_to: string; notify_unlock_attempt: boolean; games_extra: string[]; games_ignored: string[];
+};
+type UsageRow = { day: string; exe: string; app: string; game: number; minutes: number };
+type Note = { id: number; title: string; body: string; created_at: string };
+type Confirm = { title: string; text: string; patch: Partial<Settings>; danger?: boolean; ok?: string };
+
+const hm = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ""}`);
+const t5 = (t: string | null) => (t ?? "").slice(0, 5);
+const LIMITS = [30, 60, 90, 120, 180, 240];
+
+/** Parental control for one PC. Every change asks for confirmation first (Aceptar / Cancelar). */
+export function Parental({ data, id }: { data: Data; id: string }) {
+  const device = data.devices.find((d) => d.id === id);
+  const [s, setS] = useState<Settings | null>(null);
+  const [usage, setUsage] = useState<UsageRow[]>([]);
+  const [notes, setNotes] = useState<Note[]>([]);
+  const [confirm, setConfirm] = useState<Confirm | null>(null);
+  const [err, setErr] = useState(""), [busy, setBusy] = useState(false);
+  const [win, setWin] = useState({ from: "17:00", to: "21:00" }), [night, setNight] = useState({ from: "23:00", to: "07:00" });
+
+  useEffect(() => {
+    supabase.from("device_settings").select("*").eq("device_id", id).single().then(({ data: row }) => {
+      if (!row) return;
+      setS(row as Settings);
+      if (row.allowed_from) setWin({ from: t5(row.allowed_from), to: t5(row.allowed_to) });
+      setNight({ from: t5(row.night_from), to: t5(row.night_to) });
+    });
+    supabase.from("notifications").select("id,title,body,created_at").eq("device_id", id).order("created_at", { ascending: false }).limit(10)
+      .then(({ data: n }) => setNotes((n ?? []) as Note[]));
+    api<UsageRow[]>(`/api/devices/${id}/usage?days=7`).then(setUsage).catch(() => {});
+  }, [id]);
+
+  if (!device) return <><Header title="Control parental" back /><div className="card empty"><p>Ese ordenador no existe.</p></div></>;
+  if (!s) return <><Header title="Control parental" back sub={device.name} /><div className="apps-loading"><span className="spinner" /> Cargando…</div></>;
+
+  async function save(patch: Partial<Settings>) {
+    setBusy(true); setErr("");
+    try {
+      // The device's time zone is the phone's: schedules and "today" follow the family's clock.
+      const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+      setS(await api<Settings>(`/api/devices/${id}/settings`, { method: "PATCH", body: JSON.stringify(tz !== s!.timezone ? { ...patch, timezone: tz } : patch) }));
+    } catch (e) { setErr(errText((e as Error).message)); }
+    setBusy(false); setConfirm(null);
+  }
+  const ask = (c: Confirm) => setConfirm(c);
+  const toggle = (key: keyof Settings, label: string, on: boolean) =>
+    ask({ title: `${on ? "¿Activar" : "¿Desactivar"} «${label}»?`, text: on ? "Se aplicará en el PC en menos de un minuto." : "Dejará de aplicarse.", patch: { [key]: on } });
+
+  // ---------- usage ----------
+  const today = usage[0]?.day;
+  const todayRows = usage.filter((u) => u.day === today);
+  const todayTotal = todayRows.reduce((a, u) => a + u.minutes, 0), todayGames = todayRows.filter((u) => u.game).reduce((a, u) => a + u.minutes, 0);
+  const days = [...new Set(usage.map((u) => u.day))].slice(0, 7).reverse();
+  const perDay = days.map((d) => ({ d, g: usage.filter((u) => u.day === d && u.game).reduce((a, u) => a + u.minutes, 0),
+    t: usage.filter((u) => u.day === d).reduce((a, u) => a + u.minutes, 0) }));
+  const maxDay = Math.max(60, ...perDay.map((x) => x.t));
+  const isGame = (u: UsageRow) => (s.games_ignored.includes(u.exe) ? false : s.games_extra.includes(u.exe) || !!u.game);
+  function markGame(u: UsageRow) {
+    const game = !isGame(u);
+    ask({ title: game ? `¿Contar «${u.app}» como juego?` : `¿«${u.app}» no es un juego?`, text: "Cuenta para el límite diario y los avisos de juego.",
+      patch: game ? { games_extra: [...new Set([...s!.games_extra, u.exe])], games_ignored: s!.games_ignored.filter((x) => x !== u.exe) }
+        : { games_ignored: [...new Set([...s!.games_ignored, u.exe])], games_extra: s!.games_extra.filter((x) => x !== u.exe) } });
+  }
+
+  return (
+    <>
+      <Header title="Control parental" back sub={device.name} />
+      {err && <p className="notice bad">{err}</p>}
+
+      {/* Lock */}
+      <div className={`card parental-lock ${s.locked ? "locked" : ""}`}>
+        {s.locked ? <Lock size={28} /> : <LockOpen size={28} />}
+        <div className="grow">
+          <strong>{s.locked ? "Bloqueado" : "Desbloqueado"}</strong>
+          <small className="muted">{s.locked ? "Aunque sepa la contraseña, se vuelve a bloquear al momento. Solo tú puedes desbloquearlo."
+            : "Bloquéalo cuando quieras; se desbloquea solo desde aquí."}</small>
+        </div>
+        <button className={`btn small ${s.locked ? "" : "danger-fill"}`} disabled={busy} onClick={() => ask(s.locked
+          ? { title: `¿Desbloquear ${device.name}?`, text: "Se podrá volver a usar con normalidad (si no está fuera de horario o sin tiempo de juego).", patch: { locked: false }, ok: "Desbloquear" }
+          : { title: `¿Bloquear ${device.name}?`, text: "La sesión de Windows se bloqueará ahora y no se podrá usar hasta que lo desbloquees desde aquí. No se cierra nada ni se pierde nada.", patch: { locked: true }, danger: true, ok: "Bloquear" })}>
+          {s.locked ? "Desbloquear" : "Bloquear"}
+        </button>
+      </div>
+
+      {/* Today */}
+      <h2 className="section-title">Hoy</h2>
+      {!s.tracking ? <div className="card settings-list"><Row icon={<Gamepad2 size={22} />} title="Registrar apps y juegos" sub="Actívalo para ver el tiempo de uso, poner límites y recibir avisos de juego.">
+        <Toggle on={false} label="Registrar apps y juegos" onChange={() => toggle("tracking", "Registrar apps y juegos", true)} /></Row></div>
+        : (
+          <div className="card usage-card">
+            <div className="usage-totals"><div><span className="muted">Uso total</span><strong>{hm(todayTotal)}</strong></div>
+              <div><span className="muted">Jugando</span><strong>{hm(todayGames)}{s.daily_game_limit ? <small className="muted"> / {hm(s.daily_game_limit)}</small> : null}</strong></div></div>
+            {perDay.length > 1 && (
+              <div className="usage-week" aria-label="Uso de los últimos días">{perDay.map((x) => (
+                <div key={x.d} title={`${x.d}: ${hm(x.t)} (${hm(x.g)} jugando)`}>
+                  <div className="bars"><span style={{ height: `${(x.t / maxDay) * 100}%` }} /><span className="g" style={{ height: `${(x.g / maxDay) * 100}%` }} /></div>
+                  <small>{new Date(x.d + "T12:00").toLocaleDateString("es-ES", { weekday: "narrow" })}</small>
+                </div>))}</div>
+            )}
+            {todayRows.length === 0 ? <p className="muted small">Todavía no hay uso registrado hoy.</p> : (
+              <ul className="usage-list">{todayRows.slice(0, 8).map((u) => (
+                <li key={u.exe}><button onClick={() => markGame(u)} aria-label={`${u.app}: cambiar si cuenta como juego`}>
+                  {isGame(u) ? <Gamepad2 size={18} className="accent" /> : <span className="dot-space" />}
+                  <span className="grow">{u.app}</span><span className="muted">{hm(u.minutes)}</span></button></li>))}</ul>
+            )}
+            <small className="muted">Toca una app para marcarla o desmarcarla como juego.</small>
+          </div>
+        )}
+
+      {/* Rules */}
+      <h2 className="section-title">Normas</h2>
+      <div className="card settings-list">
+        {s.tracking && <Row icon={<Gamepad2 size={22} />} title="Registrar apps y juegos" sub="Qué programa se usa cada minuto (solo el nombre).">
+          <Toggle on label="Registrar apps y juegos" onChange={() => toggle("tracking", "Registrar apps y juegos", false)} /></Row>}
+        <Row icon={<Gamepad2 size={22} />} title="Límite diario de juegos" sub={s.daily_game_limit ? `${hm(s.daily_game_limit)} al día; al llegar, se bloquea hasta mañana` : s.tracking ? "Sin límite" : "Necesita «Registrar apps y juegos»"}>
+          <select aria-label="Límite diario de juegos" value={s.daily_game_limit ?? ""} disabled={!s.tracking || busy} onChange={(e) => {
+            const v = e.target.value ? Number(e.target.value) : null;
+            ask({ title: v ? `¿Límite de ${hm(v)} de juego al día?` : "¿Quitar el límite de juego?", text: v ? "Al llegar al límite el PC se bloquea hasta el día siguiente o hasta que lo cambies." : "Podrá jugar sin límite.", patch: { daily_game_limit: v } });
+          }}><option value="">Sin límite</option>{LIMITS.map((m) => <option key={m} value={m}>{hm(m)}</option>)}</select>
+        </Row>
+        <Row icon={<ShieldCheck size={22} />} title="Horario permitido" sub={s.allowed_from ? `Solo de ${t5(s.allowed_from)} a ${t5(s.allowed_to)}; fuera de ese horario se bloquea` : "Sin horario: se puede usar a cualquier hora"}>
+          <Toggle on={!!s.allowed_from} label="Horario permitido" onChange={(on) => ask(on
+            ? { title: `¿Permitir solo de ${win.from} a ${win.to}?`, text: "Fuera de ese horario el PC se bloqueará solo.", patch: { allowed_from: win.from, allowed_to: win.to } }
+            : { title: "¿Quitar el horario?", text: "Se podrá usar a cualquier hora.", patch: { allowed_from: null, allowed_to: null } })} />
+        </Row>
+        <div className="time-pair">
+          <label>Desde<input type="time" value={win.from} onChange={(e) => setWin({ ...win, from: e.target.value })} /></label>
+          <label>Hasta<input type="time" value={win.to} onChange={(e) => setWin({ ...win, to: e.target.value })} /></label>
+          {s.allowed_from && (win.from !== t5(s.allowed_from) || win.to !== t5(s.allowed_to)) &&
+            <button className="btn small primary" onClick={() => ask({ title: `¿Cambiar el horario a ${win.from}–${win.to}?`, text: "Fuera de ese horario el PC se bloqueará solo.", patch: { allowed_from: win.from, allowed_to: win.to } })}>Guardar</button>}
+        </div>
+      </div>
+
+      {/* Alerts */}
+      <h2 className="section-title">Avisos al móvil</h2>
+      <div className="card settings-list">
+        <Row icon={<Gamepad2 size={22} />} title="Cuando empiece a jugar" sub="Con el nombre del juego.">
+          <Toggle on={s.notify_game_start} disabled={!s.tracking} label="Aviso al empezar a jugar" onChange={(on) => toggle("notify_game_start", "Aviso al empezar a jugar", on)} /></Row>
+        <Row icon={<Gamepad2 size={22} />} title="Tiempo jugando" sub={s.notify_game_minutes ? `Aviso al llevar ${hm(s.notify_game_minutes)} hoy` : "Sin aviso"}>
+          <select aria-label="Aviso de tiempo jugando" value={s.notify_game_minutes ?? ""} disabled={!s.tracking || busy} onChange={(e) => {
+            const v = e.target.value ? Number(e.target.value) : null;
+            ask({ title: v ? `¿Avisar al llevar ${hm(v)} jugando?` : "¿Quitar el aviso de tiempo?", text: "Una vez al día.", patch: { notify_game_minutes: v } });
+          }}><option value="">No avisar</option>{LIMITS.map((m) => <option key={m} value={m}>{hm(m)}</option>)}</select></Row>
+        <Row icon={<Moon size={22} />} title="Uso de noche" sub={`Si se usa entre ${t5(s.night_from)} y ${t5(s.night_to)}`}>
+          <Toggle on={s.notify_night} label="Aviso de uso de noche" onChange={(on) => ask({ title: `${on ? "¿Activar" : "¿Desactivar"} el aviso de noche?`,
+            text: `Entre ${night.from} y ${night.to}, una vez por noche.`, patch: on ? { notify_night: true, night_from: night.from, night_to: night.to } : { notify_night: false } })} /></Row>
+        <div className="time-pair">
+          <label>Desde<input type="time" value={night.from} onChange={(e) => setNight({ ...night, from: e.target.value })} /></label>
+          <label>Hasta<input type="time" value={night.to} onChange={(e) => setNight({ ...night, to: e.target.value })} /></label>
+          {(night.from !== t5(s.night_from) || night.to !== t5(s.night_to)) &&
+            <button className="btn small primary" onClick={() => ask({ title: `¿Noche de ${night.from} a ${night.to}?`, text: "Para el aviso de uso de noche.", patch: { night_from: night.from, night_to: night.to } })}>Guardar</button>}
+        </div>
+        <Row icon={<Lock size={22} />} title="Intentos de desbloqueo" sub="Si entra con la contraseña mientras está bloqueado.">
+          <Toggle on={s.notify_unlock_attempt} label="Aviso de intento de desbloqueo" onChange={(on) => toggle("notify_unlock_attempt", "Aviso de intento de desbloqueo", on)} /></Row>
+        <PushSetup />
+      </div>
+
+      {notes.length > 0 && (<>
+        <h2 className="section-title">Últimos avisos</h2>
+        <ul className="card notes-list">{notes.map((n) => <li key={n.id}><strong>{n.title}</strong><span>{n.body}</span><small className="muted">{ago(n.created_at)}</small></li>)}</ul>
+      </>)}
+
+      <button className="btn danger-outline" disabled={busy} onClick={() => ask({ title: "¿Desactivar todo el control parental?", danger: true, ok: "Desactivar todo",
+        text: "Se desbloquea el PC y se quitan límites, horario, registro y avisos de este ordenador.",
+        patch: { locked: false, tracking: false, daily_game_limit: null, allowed_from: null, allowed_to: null, notify_game_start: false, notify_game_minutes: null, notify_night: false } })}>
+        Desactivar todo
+      </button>
+      <p className="muted small center-text">Para que no se pueda saltar, la cuenta de Windows del niño debe ser <b>estándar</b> (sin permisos de administrador).</p>
+
+      {confirm && (
+        <Sheet title={confirm.title} onClose={() => setConfirm(null)}>
+          <p className="muted">{confirm.text}</p>
+          <button className={`btn ${confirm.danger ? "danger-fill" : "primary"}`} disabled={busy} onClick={() => save(confirm.patch)}>
+            {busy ? <span className="spinner" /> : confirm.ok ?? "Aceptar"}</button>
+          <button className="btn" onClick={() => setConfirm(null)}>Cancelar</button>
+        </Sheet>
+      )}
+    </>
+  );
+}
+
+function Row({ icon, title, sub, children }: { icon: ReactNode; title: string; sub: string; children?: ReactNode }) {
+  return <div className="setting-row"><span className="accent">{icon}</span><span className="grow"><strong>{title}</strong><small className="muted">{sub}</small></span>{children}</div>;
+}
+
+/** Turns on notifications on this phone (needs the app on the home screen on iPhone). */
+function PushSetup() {
+  const supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
+  const [state, setState] = useState<"idle" | "busy" | "on" | "error">(supported && Notification.permission === "granted" ? "on" : "idle");
+  const [msg, setMsg] = useState("");
+  async function enable() {
+    setState("busy"); setMsg("");
+    try {
+      if ((await Notification.requestPermission()) !== "granted") throw new Error("Has rechazado los avisos. Actívalos en los ajustes del móvil.");
+      const reg = await navigator.serviceWorker.ready;
+      const key = Uint8Array.from(atob(VAPID_PUBLIC_KEY.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
+      const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }));
+      await api("/api/push/subscribe", { method: "POST", body: JSON.stringify({ endpoint: sub.endpoint }) });
+      await api("/api/push/test", { method: "POST" });
+      setState("on"); setMsg("Listo: te acaba de llegar un aviso de prueba.");
+    } catch (e) { setState("error"); setMsg(errText((e as Error).message)); }
+  }
+  if (!supported) return <Row icon={<Bell size={22} />} title="Avisos en este móvil"
+    sub="En iPhone, primero añade PC CONTROL a la pantalla de inicio (Compartir → Añadir a inicio) y ábrela desde ahí." />;
+  return (
+    <Row icon={<Bell size={22} />} title="Avisos en este móvil" sub={msg || (state === "on" ? "Activados." : "Para recibir aquí los avisos de arriba.")}>
+      <button className="btn small" disabled={state === "busy"} onClick={enable}>{state === "busy" ? <span className="spinner" /> : state === "on" ? "Probar" : "Activar"}</button>
+    </Row>
+  );
+}

@@ -22,6 +22,7 @@
   // Non-secret config. SUPABASE_SECRET_KEY goes in .dev.vars (local) or `wrangler secret put` (deployed).
   "vars": {
     "SUPABASE_URL": "https://pwpivkgtgcrtkgzukitj.supabase.co",
-    "ALLOWED_ORIGIN": "https://pc-control-api.ekaitzmartinezm.workers.dev"
+    "ALLOWED_ORIGIN": "https://pc-control-api.ekaitzmartinezm.workers.dev",
+    "VAPID_PUBLIC_KEY": "BKzY5s6RKmAMcqY3y5w3SBjdzPX5qJHK-0OWiai41NcmxsJxoQ4RVSnlRWVqBb8Xt8RJVteyW7QTCh0BWPnykgA"
   }
 }

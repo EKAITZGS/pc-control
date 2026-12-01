@@ -2,13 +2,14 @@ import { DurableObject } from "cloudflare:workers";
 import {
   AUTH_MAX_SKEW_MS, HEARTBEAT, HEARTBEAT_ACK, TRANSITIONS, commandRequest, validateAgentMessage, type CommandParams, type Operation,
 } from "@pc-control/protocol";
-import { db, patch, type SupabaseEnv } from "./supabase";
+import { computePolicy, inWindow, localParts, notify, type PushEnv, type Settings } from "./parental";
+import { db, patch } from "./supabase";
 
 const OPEN = "status=in.(PENDING,SENT,RECEIVED,EXECUTING)";
 
 /** One instance per device (idFromName(device_id)). Holds the agent's WebSocket via the Hibernation API. */
-export class DeviceHub extends DurableObject<SupabaseEnv> {
-  constructor(ctx: DurableObjectState, env: SupabaseEnv) {
+export class DeviceHub extends DurableObject<PushEnv> {
+  constructor(ctx: DurableObjectState, env: PushEnv) {
     super(ctx, env);
     // Answered by the runtime without waking the object.
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair(HEARTBEAT, HEARTBEAT_ACK));
@@ -19,6 +20,9 @@ export class DeviceHub extends DurableObject<SupabaseEnv> {
         cpu REAL, ram REAL, temp REAL, disk REAL)`);
     // Only the latest screenshot is kept (one row), never in Postgres.
     ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS screen (id INTEGER PRIMARY KEY CHECK (id = 1), ts INTEGER NOT NULL, jpeg BLOB NOT NULL)");
+    // Parental control: minutes per app per local day (35 days), only app/exe names.
+    ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS usage (day TEXT NOT NULL, exe TEXT NOT NULL, app TEXT NOT NULL,
+      game INTEGER NOT NULL, minutes INTEGER NOT NULL DEFAULT 0, PRIMARY KEY (day, exe))`);
     // v0.3: GPU temperature. SQLite has no ADD COLUMN IF NOT EXISTS, so check the schema first.
     for (const t of ["metrics_min", "metrics_hour"])
       if (!ctx.storage.sql.exec(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = 'gpu'`).toArray().length)
@@ -83,6 +87,12 @@ export class DeviceHub extends DurableObject<SupabaseEnv> {
     if (path === "/command") return Response.json(await this.send(await req.json()));
     if (path === "/metrics") return Response.json(this.metrics(new URL(req.url).searchParams.get("range")));
     if (path === "/screen") return this.screen();
+    if (path === "/settings") { // the API saved new settings: cache them and tell the agent what to enforce now
+      await this.ctx.storage.put("settings", await req.json());
+      await this.pushPolicy();
+      return new Response(null, { status: 204 });
+    }
+    if (path === "/usage") return Response.json(this.usage(Number(new URL(req.url).searchParams.get("days")) || 7));
     if (path === "/disconnect") {
       this.ctx.storage.sql.exec("DELETE FROM screen");
       for (const ws of this.ctx.getWebSockets()) ws.close(4001, "REVOKED");
@@ -101,6 +111,7 @@ export class DeviceHub extends DurableObject<SupabaseEnv> {
     if (sql.exec("SELECT 1 FROM nonces WHERE nonce = ?", nonce).toArray().length)
       return new Response("replayed handshake", { status: 401 });
     sql.exec("INSERT INTO nonces (nonce, ts) VALUES (?, ?)", nonce, now);
+    await this.ctx.storage.delete("policy"); // the new connection gets the policy on its first ACTIVITY
 
     await this.ctx.storage.put("deviceId", deviceId);
     for (const old of this.ctx.getWebSockets()) old.close(4000, "REPLACED"); // never two live connections
@@ -162,6 +173,12 @@ export class DeviceHub extends DurableObject<SupabaseEnv> {
       await patch(this.env, `commands?id=eq.${msg.command_id}&device_id=eq.${deviceId}&status=in.(${t.from})`, body);
       return;
     }
+    if (msg.type === "ACTIVITY") return this.onActivity(deviceId, msg.payload);
+    if (msg.type === "EVENT") {
+      const st = await this.settings(deviceId);
+      if (st?.notify_unlock_attempt) await notify(this.env, st.user_id, deviceId, "Intento de desbloqueo", `Han intentado desbloquear ${st.devices?.name ?? "el PC"} mientras estaba bloqueado.`);
+      return;
+    }
     // STATUS_UPDATE / METRICS_UPDATE: keep only the latest snapshot in Postgres.
     const p = msg.payload;
     if ("cpu_percent" in p) this.recordMetrics(p);
@@ -195,6 +212,87 @@ export class DeviceHub extends DurableObject<SupabaseEnv> {
     const res = await db(this.env, `commands?device_id=eq.${deviceId}&${OPEN}&select=expires_at&order=expires_at.asc&limit=1`);
     const next = res.ok ? ((await res.json()) as { expires_at: string }[])[0] : undefined;
     if (next) await this.ctx.storage.setAlarm(Date.parse(next.expires_at) + 1000);
+  }
+
+  // ---------- parental control ----------
+
+  /** Settings cached here; loaded from Postgres when missing (first connection, after a deploy). */
+  private async settings(deviceId: string): Promise<Settings | null> {
+    let st = await this.ctx.storage.get<Settings>("settings");
+    if (!st) {
+      const res = await db(this.env, `device_settings?device_id=eq.${deviceId}&select=*,devices(name)`);
+      st = res.ok ? ((await res.json()) as Settings[])[0] : undefined;
+      if (st) await this.ctx.storage.put("settings", st);
+    }
+    return st ?? null;
+  }
+
+  private gameMinutes(day: string): number {
+    return this.ctx.storage.sql.exec<{ m: number | null }>("SELECT sum(minutes) AS m FROM usage WHERE day = ? AND game = 1", day).toArray()[0]?.m ?? 0;
+  }
+
+  /** Sends the policy to the agent when it changed (or was never sent on this connection). */
+  private async pushPolicy() {
+    const deviceId = await this.ctx.storage.get<string>("deviceId");
+    const st = deviceId ? await this.settings(deviceId) : null;
+    const ws = this.ctx.getWebSockets()[0];
+    if (!st || !ws) return;
+    const { day, minute } = localParts(st.timezone);
+    const policy = computePolicy(st, minute, this.gameMinutes(day));
+    const json = JSON.stringify(policy);
+    if ((await this.ctx.storage.get("policy")) === json) return;
+    ws.send(JSON.stringify({ type: "POLICY", protocol_version: 1, device_id: deviceId, timestamp: new Date().toISOString(), payload: policy }));
+    await this.ctx.storage.put("policy", json);
+    // Automatic locks are worth a notification; manual ones were made by the parent.
+    if (policy.lock && policy.reason === "LIMIT")
+      await this.once(day, "limit", st, "Límite de juego alcanzado", `${st.devices?.name ?? "El PC"} se ha bloqueado: ha llegado a los ${st.daily_game_limit} min de juego de hoy.`);
+  }
+
+  /** Notifies at most once per key and local day. */
+  private async once(day: string, key: string, st: Settings, title: string, body: string) {
+    const k = `notified:${day}:${key}`;
+    if (await this.ctx.storage.get(k)) return;
+    await this.ctx.storage.put(k, true);
+    await notify(this.env, st.user_id, st.device_id, title, body);
+  }
+
+  /** One per minute from the agent (also its clock for schedules). Records usage, sends alerts, updates the policy. */
+  private async onActivity(deviceId: string, p: Record<string, unknown>) {
+    const st = await this.settings(deviceId);
+    if (!st) return;
+    const { day, minute } = localParts(st.timezone);
+    const app = typeof p.app === "string" ? p.app : null, exe = typeof p.exe === "string" ? p.exe.toLowerCase() : null, game = p.game === true;
+    const name = st.devices?.name ?? "El PC";
+    if (st.tracking && app && exe) {
+      const before = this.gameMinutes(day);
+      this.ctx.storage.sql.exec(`INSERT INTO usage (day, exe, app, game, minutes) VALUES (?, ?, ?, ?, 1)
+        ON CONFLICT (day, exe) DO UPDATE SET minutes = minutes + 1, app = excluded.app, game = excluded.game`, day, exe, app, game ? 1 : 0);
+      this.ctx.storage.sql.exec("DELETE FROM usage WHERE day < ?", localParts(st.timezone, new Date(Date.now() - 35 * 86_400_000)).day);
+      const after = this.gameMinutes(day);
+      const last = await this.ctx.storage.get<{ exe: string; game: boolean; at: number }>("lastApp");
+      if (game && st.notify_game_start && (!last || last.exe !== exe || !last.game || Date.now() - last.at > 10 * 60_000)) {
+        const k = `gameStart:${exe}`, prev = (await this.ctx.storage.get<number>(k)) ?? 0;
+        if (Date.now() - prev > 30 * 60_000) { // the same game at most every 30 min
+          await this.ctx.storage.put(k, Date.now());
+          await notify(this.env, st.user_id, deviceId, "Ha empezado a jugar", `${name}: ${app}`);
+        }
+      }
+      if (st.notify_game_minutes && before < st.notify_game_minutes && after >= st.notify_game_minutes)
+        await this.once(day, "gameMinutes", st, "Tiempo de juego", `${name} lleva ${after} min jugando hoy.`);
+      await this.ctx.storage.put("lastApp", { exe, game, at: Date.now() });
+    }
+    if (app && st.notify_night && inWindow(minute, st.night_from, st.night_to)) {
+      const hh = String(Math.floor(minute / 60)).padStart(2, "0"), mm = String(minute % 60).padStart(2, "0");
+      await this.once(day, "night", st, "Uso de noche", `${name} se está usando a las ${hh}:${mm}.`);
+    }
+    await this.pushPolicy();
+  }
+
+  /** Rows of the last n local days that have data, newest first. */
+  private usage(days: number) {
+    const rows = this.ctx.storage.sql.exec("SELECT day, exe, app, game, minutes FROM usage ORDER BY day DESC, minutes DESC").toArray();
+    const keep = new Set([...new Set(rows.map((r) => r.day as string))].slice(0, Math.min(Math.max(1, Math.floor(days)), 35)));
+    return rows.filter((r) => keep.has(r.day as string));
   }
 
   private async setOnline(deviceId: string, online: boolean) {

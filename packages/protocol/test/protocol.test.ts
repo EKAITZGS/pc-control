@@ -51,6 +51,15 @@ describe("validateAgentMessage", () => {
     expect(validateAgentMessage(msg({ type: "METRICS_UPDATE", command_id: null, payload: { gpu_temperature_c: 47.5 } }), DEV).ok).toBe(true);
     expect(validateAgentMessage(msg({ type: "METRICS_UPDATE", command_id: null, payload: { gpu_temperature_c: 900 } }), DEV).ok).toBe(false);
   });
+  it("validates ACTIVITY and EVENT", () => {
+    const act = (payload: object) => validateAgentMessage(msg({ type: "ACTIVITY", command_id: null, payload }), DEV).ok;
+    expect(act({ app: "Steam", exe: "steam.exe", game: false })).toBe(true);
+    expect(act({ app: null, exe: null, game: false })).toBe(true);
+    expect(act({ app: "x".repeat(200), exe: null, game: true })).toBe(false);
+    expect(act({ app: "Steam", exe: "steam.exe" })).toBe(false);
+    expect(validateAgentMessage(msg({ type: "EVENT", command_id: null, payload: { kind: "UNLOCK_ATTEMPT" } }), DEV).ok).toBe(true);
+    expect(validateAgentMessage(msg({ type: "EVENT", command_id: null, payload: { kind: "FORMAT" } }), DEV).ok).toBe(false);
+  });
   it("whitelists operations", () => {
     expect(isOperation("SHUTDOWN")).toBe(true);
     expect(isOperation("FORMAT_C")).toBe(false);
