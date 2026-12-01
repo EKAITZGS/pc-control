@@ -75,3 +75,13 @@
 - LAUNCH_APP lleva solo un id (16 hex) de esa lista; el agente vuelve a leer el menú y abre el que coincide. Rutas y comandos se rechazan (prueba unitaria + E2E).
 - Mensajes del agente hasta 512 KB (la lista con iconos son ~210 KB). E2E 32/32 en producción; el PC real está en 0.6.0.
 - Sin probar: abrir una app desde el móvil a través del servicio (solo el usuario). Las apps de la Microsoft Store que no tienen acceso .lnk no salen.
+
+### 2026-12-01 — Control parental (agente 0.7.0)
+- Bloqueo desde el móvil que se rehace solo (si se desbloquea Windows estando bloqueado, se vuelve a bloquear en 1 s y avisa). Persiste en disco (reinicios y sin conexión).
+- Registro por minuto de la app en primer plano (solo nombre y exe, nunca títulos), detección de juegos por carpeta de tienda / juego de Steam en curso / pantalla completa 3D, y marcado manual.
+- Normas: límite diario de juegos (bloquea hasta el día siguiente), horario permitido. Avisos push: empezar a jugar, tiempo jugando, uso de noche, intento de desbloqueo, límite alcanzado.
+- Cada cambio pide confirmación Aceptar/Cancelar; «Desactivar todo». Multiusuario: cada cuenta sus PCs y ajustes (RLS).
+- Pruebas: 39 unitarias, E2E 41/41 en producción (agente simulado). PC real en 0.7.0 y conectado.
+- Sin probar en real: el bloqueo y el re-bloqueo en el PC físico, los avisos en el iPhone y la detección de juegos con un juego abierto.
+- Requisito: la cuenta de Windows del niño debe ser estándar (con administrador puede parar el servicio).
+- Pendiente (Fase B): pantalla en directo por vídeo.
