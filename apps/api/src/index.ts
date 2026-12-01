@@ -169,7 +169,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     const params = parseParams(operation, b?.params);
     if (params === undefined) return err(400, "INVALID_PARAMS");
     // Force-closing an app loses unsaved work, so it needs the same explicit confirmation as a shutdown.
-    if ((CONFIRM_REQUIRED.includes(operation) || params?.force) && b?.confirm !== true) return err(400, "CONFIRMATION_REQUIRED");
+    if ((CONFIRM_REQUIRED.includes(operation) || (params && "force" in params && params.force)) && b?.confirm !== true) return err(400, "CONFIRMATION_REQUIRED");
     const idem = req.headers.get("Idempotency-Key");
     if (idem !== null && !/^[\w-]{8,64}$/.test(idem)) return err(400, "INVALID_IDEMPOTENCY_KEY");
     return createCommand(env, userId, deviceId, operation, { idem, params });

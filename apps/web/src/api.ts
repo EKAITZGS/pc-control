@@ -55,7 +55,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 // ---------- formatting (es-ES) ----------
 export const OP_LABEL: Record<string, string> = {
   SHUTDOWN: "Apagar", RESTART: "Reiniciar", SLEEP: "Suspender", GET_STATUS: "Estado", GET_METRICS: "Métricas", GET_SYSTEM_INFO: "Información",
-  LIST_APPS: "Aplicaciones", CLOSE_APP: "Cerrar aplicación", SCREENSHOT: "Captura de pantalla",
+  LIST_APPS: "Aplicaciones", CLOSE_APP: "Cerrar aplicación", SCREENSHOT: "Captura de pantalla", LIST_SHORTCUTS: "Menú Inicio", LAUNCH_APP: "Abrir aplicación",
 };
 const ERRORS: Record<string, string> = {
   DEVICE_OFFLINE: "El ordenador no está conectado", TIMEOUT: "El ordenador no respondió a tiempo", RATE_LIMITED: "Demasiadas peticiones, espera un minuto",
@@ -64,6 +64,7 @@ const ERRORS: Record<string, string> = {
   INVALID_TIME: "Hora no válida", EXPIRED: "La orden caducó", DEVICE_UNLINKED: "El ordenador se desvinculó",
   NO_USER_SESSION: "No hay nadie con la sesión iniciada en Windows", APP_PROTECTED: "Esta aplicación está protegida y no se puede cerrar desde aquí",
   OPERATION_NOT_ALLOWED: "Actualiza el agente del PC a la última versión", INVALID_PARAMS: "Petición no válida",
+  APP_NOT_FOUND: "Esa aplicación ya no está en el menú Inicio del PC",
   SCREEN_UNAVAILABLE: "No se puede ver la pantalla: el PC está bloqueado o mostrando un aviso de Windows",
 };
 export const errText = (e: string | null | undefined) => (e ? ERRORS[e] ?? e : "");

@@ -63,7 +63,7 @@ public static class Apps
     }
 
     /// <summary>The exe's 32×32 icon as base64 PNG (≈1–3 KB), or null.</summary>
-    static string? IconPng(string exe)
+    public static string? IconPng(string exe)
     {
         try
         {

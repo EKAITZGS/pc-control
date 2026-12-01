@@ -10,7 +10,7 @@ export const COMMAND_TTL_MS = 60_000;
 export const HEARTBEAT = '{"type":"HEARTBEAT"}';
 export const HEARTBEAT_ACK = '{"type":"HEARTBEAT_ACK"}';
 
-export const OPERATIONS = ["SHUTDOWN", "RESTART", "SLEEP", "GET_STATUS", "GET_METRICS", "GET_SYSTEM_INFO", "LIST_APPS", "CLOSE_APP", "SCREENSHOT"] as const;
+export const OPERATIONS = ["SHUTDOWN", "RESTART", "SLEEP", "GET_STATUS", "GET_METRICS", "GET_SYSTEM_INFO", "LIST_APPS", "CLOSE_APP", "SCREENSHOT", "LIST_SHORTCUTS", "LAUNCH_APP"] as const;
 export type Operation = (typeof OPERATIONS)[number];
 export const CONFIRM_REQUIRED: readonly Operation[] = ["SHUTDOWN", "RESTART"];
 
@@ -41,11 +41,16 @@ export interface Metrics {
 }
 
 /** CLOSE_APP: pid from a LIST_APPS result; force=false asks the app to close (it may ask to save), true kills it. */
-export type CommandParams = { pid: number; force: boolean } | null;
+/** LAUNCH_APP: id of a Start-menu shortcut from a LIST_SHORTCUTS result (16 hex chars), never a path. */
+export type CommandParams = { pid: number; force: boolean } | { id: string } | null;
 export type CommandRequest = Envelope<"COMMAND_REQUEST", { operation: Operation; expires_at: string; params?: CommandParams }>;
 
 /** Validates params for an operation; returns the canonical params or undefined when invalid. */
 export function parseParams(operation: Operation, raw: unknown): CommandParams | undefined {
+  if (operation === "LAUNCH_APP") {
+    const id = (raw as Record<string, unknown> | null)?.id;
+    return typeof id === "string" && /^[0-9a-f]{16}$/.test(id) ? { id } : undefined;
+  }
   if (operation !== "CLOSE_APP") return raw == null ? null : undefined;
   if (typeof raw !== "object" || raw === null) return undefined;
   const { pid, force } = raw as Record<string, unknown>;
@@ -78,8 +83,8 @@ export type ValidationResult = { ok: true; msg: Envelope<AgentMessageType> } | {
 
 /** Validates a message received from an agent. `deviceId` is the authenticated socket's device. */
 export function validateAgentMessage(raw: string, deviceId: string, now = Date.now()): ValidationResult {
-  // 256 KB: LIST_APPS carries one small PNG icon per app and SCREENSHOT a ≤180 KB JPEG (Cloudflare caps a message at 1 MB).
-  if (raw.length > 256 * 1024) return { ok: false, error: "TOO_LARGE" };
+  // 512 KB: app lists carry one small PNG icon per app (~2.5 KB each) and SCREENSHOT a ≤180 KB JPEG (Cloudflare caps a message at 1 MB).
+  if (raw.length > 512 * 1024) return { ok: false, error: "TOO_LARGE" };
   let m: unknown;
   try { m = JSON.parse(raw); } catch { return { ok: false, error: "INVALID_JSON" }; }
   if (!isObj(m)) return { ok: false, error: "NOT_OBJECT" };

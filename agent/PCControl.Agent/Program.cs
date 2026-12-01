@@ -35,6 +35,13 @@ switch (args.FirstOrDefault()?.ToLowerInvariant() ?? (WindowsServiceHelpers.IsWi
     case "screen":
         try { Console.Write(ScreenCapture.CaptureJson()); return 0; }
         catch { return 1; } // empty output tells the service the screen could not be read
+    case "shortcuts":
+        Console.Write(StartMenu.ListJson());
+        return 0;
+    case "launch":
+        if (args.Length < 2 || !System.Text.RegularExpressions.Regex.IsMatch(args[1], "^[0-9a-f]{16}$")) return Fail("Usage: launch <id>");
+        Console.Write(StartMenu.Launch(args[1]));
+        return 0;
     case "close":
         if (args.Length < 2 || !int.TryParse(args[1], out var closePid) || closePid <= 4) return Fail("Usage: close <pid>");
         Console.Write(Apps.PostClose(closePid));

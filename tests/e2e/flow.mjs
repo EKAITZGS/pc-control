@@ -148,6 +148,9 @@ try {
     && bytes[0] === 0xff && bytes[1] === 0xd8, `${shot.status} ${bytes.length}`);
   check("user B cannot see A's screen", (await api(B, `/api/devices/${DEV}/screen`)).status === 404);
 
+  check("LAUNCH_APP never accepts a path or command", (await api(A, `/api/devices/${DEV}/commands`, { method: "POST",
+    body: JSON.stringify({ operation: "LAUNCH_APP", params: { id: "C:/Windows/System32/cmd.exe" } }) })).status === 400);
+
   // Isolation: user B
   const bCmd = await api(B, `/api/devices/${DEV}/commands`, { method: "POST", body: JSON.stringify({ operation: "GET_STATUS" }) });
   check("user B cannot send commands to A's device", bCmd.status === 404);

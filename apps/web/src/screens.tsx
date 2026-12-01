@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
   AppWindow, CalendarClock, CalendarDays, Check, ChevronRight, Clock, Copy, Cpu, Download, Ellipsis, HardDrive, Info, LogOut,
-  MemoryStick, Monitor, MonitorPlay, Moon, Pencil, Play, Plus, Power, RotateCw, Thermometer, Timer, Trash2,
+  MemoryStick, Monitor, MonitorPlay, Rocket, Moon, Pencil, Play, Plus, Power, RotateCw, Thermometer, Timer, Trash2,
 } from "lucide-react";
 import type { Session } from "@supabase/supabase-js";
 import {
@@ -120,6 +120,7 @@ function DeviceDetailInner({ data, device, go, confirm, setConfirm, menu, setMen
   const { run, busy, toast } = useCommandRunner(device, data.reload);
   const [apps, setApps] = useState(false);
   const [screen, setScreen] = useState(false);
+  const [launch, setLaunch] = useState(false);
   const sleepOk = s?.system_info?.sleep_supported !== false;
 
   const actions: { op: string; label: ReactNode; icon: ReactNode; danger?: boolean; disabled?: boolean; onClick: () => void }[] = [
@@ -168,9 +169,15 @@ function DeviceDetailInner({ data, device, go, confirm, setConfirm, menu, setMen
           <span className="grow"><strong>Ver pantalla</strong><small className="muted">Solo ver lo que hay en el PC, sin manejarlo</small></span>
           <ChevronRight size={20} className="muted" />
         </button>
+        <button className="card apps-entry" disabled={!on} onClick={() => setLaunch(true)}>
+          <Rocket size={24} className="accent" />
+          <span className="grow"><strong>Abrir aplicación</strong><small className="muted">Abrir un programa de su menú Inicio</small></span>
+          <ChevronRight size={20} className="muted" />
+        </button>
       </div>
       {apps && <AppsSheet device={device} onClose={() => setApps(false)} />}
       {screen && <ScreenSheet device={device} onClose={() => setScreen(false)} />}
+      {launch && <LaunchSheet device={device} onClose={() => setLaunch(false)} />}
 
       {toast && <div className={`toast ${toast.tone}`} role="status">{toast.tone === "ok" && <Check size={18} />}{toast.text}</div>}
 
@@ -222,6 +229,52 @@ function ScreenSheet({ device, onClose }: { device: Device; onClose: () => void 
       {img ? <a href={img.url} target="_blank" rel="noreferrer"><img className="screen-shot" src={img.url} alt={`Pantalla de ${device.name}`} /></a>
         : !err && <div className="apps-loading"><span className="spinner" /> Capturando la pantalla…</div>}
       <label className="screen-auto"><span>Actualizar cada 10 s</span><Toggle on={auto} onChange={setAuto} label="Actualizar cada 10 segundos" /></label>
+    </Sheet>
+  );
+}
+
+type Shortcut = { id: string; name: string; icon: string | null };
+
+/** Opens apps from the PC's Start menu. The PC only accepts ids from its own list, never a path or a command. */
+function LaunchSheet({ device, onClose }: { device: Device; onClose: () => void }) {
+  const [list, setList] = useState<Shortcut[] | null>(null);
+  const [q, setQ] = useState(""), [err, setErr] = useState(""), [note, setNote] = useState("");
+  const [busy, setBusy] = useState<string | null>(null);
+
+  useEffect(() => {
+    runCommand(device.id, "LIST_SHORTCUTS")
+      .then((c) => c.status === "COMPLETED" ? setList((c.result?.apps as Shortcut[]) ?? []) : setErr(errText(c.error) || "El ordenador no respondió"))
+      .catch((e) => setErr(errText((e as Error).message)));
+  }, [device.id]);
+
+  async function open(s: Shortcut) {
+    setBusy(s.id); setNote(""); setErr("");
+    try {
+      const c = await runCommand(device.id, "LAUNCH_APP", { params: { id: s.id } });
+      if (c.status === "COMPLETED") setNote(`${s.name} abierta en el PC`); else setErr(errText(c.error) || "El ordenador no respondió");
+    } catch (e) { setErr(errText((e as Error).message)); }
+    setBusy(null);
+  }
+  const shown = list?.filter((s) => s.name.toLocaleLowerCase("es").includes(q.trim().toLocaleLowerCase("es")));
+
+  return (
+    <Sheet title="Abrir aplicación" onClose={onClose}>
+      <p className="muted small">{device.name} · programas de su menú Inicio.</p>
+      {list && <input className="launch-search" type="search" placeholder="Buscar" value={q} onChange={(e) => setQ(e.target.value)} aria-label="Buscar aplicación" />}
+      {list === null && !err && <div className="apps-loading"><span className="spinner" /> Leyendo el menú Inicio…</div>}
+      {err && <p className="notice bad">{err}</p>}
+      {note && <p className="notice ok">{note}</p>}
+      {shown?.length === 0 && <p className="muted center-text">No hay ninguna con ese nombre.</p>}
+      <ul className="apps-list">
+        {shown?.map((s) => (
+          <li key={s.id}>
+            {s.icon ? <img className="app-badge" src={`data:image/png;base64,${s.icon}`} alt="" />
+              : <span className="app-badge" aria-hidden>{s.name.slice(0, 1).toUpperCase()}</span>}
+            <span className="grow"><strong>{s.name}</strong></span>
+            <button className="btn small" disabled={busy !== null} onClick={() => open(s)}>{busy === s.id ? <span className="spinner" /> : "Abrir"}</button>
+          </li>
+        ))}
+      </ul>
     </Sheet>
   );
 }

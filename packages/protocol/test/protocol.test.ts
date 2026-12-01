@@ -10,6 +10,12 @@ describe("parseParams", () => {
     expect(parseParams("CLOSE_APP", { pid: 1234, force: "yes" })).toBeUndefined();
     expect(parseParams("CLOSE_APP", null)).toBeUndefined();
   });
+  it("LAUNCH_APP only takes a shortcut id, never a path", () => {
+    expect(parseParams("LAUNCH_APP", { id: "0123456789abcdef" })).toEqual({ id: "0123456789abcdef" });
+    expect(parseParams("LAUNCH_APP", { id: "C:/Windows/System32/cmd.exe" })).toBeUndefined();
+    expect(parseParams("LAUNCH_APP", { id: "0123456789ABCDEF" })).toBeUndefined();
+    expect(parseParams("LAUNCH_APP", null)).toBeUndefined();
+  });
   it("other operations take no params", () => {
     expect(parseParams("LIST_APPS", undefined)).toBeNull();
     expect(parseParams("SHUTDOWN", { pid: 1 })).toBeUndefined();
