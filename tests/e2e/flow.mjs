@@ -102,7 +102,10 @@ try {
     if (m.type !== "COMMAND_REQUEST") return;
     ws.send(envelope(DEV, "COMMAND_RECEIVED", m.command_id));
     ws.send(envelope(DEV, "COMMAND_EXECUTING", m.command_id));
-    ws.send(envelope(DEV, "COMMAND_COMPLETED", m.command_id, { result: { simulated: true, operation: m.payload.operation } }));
+    const result = m.payload.operation === "SCREENSHOT"
+      ? { image: Buffer.from([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3, 0xff, 0xd9]).toString("base64"), width: 1, height: 1 }
+      : { simulated: true, operation: m.payload.operation };
+    ws.send(envelope(DEV, "COMMAND_COMPLETED", m.command_id, { result }));
   };
 
   ws.send('{"type":"HEARTBEAT"}');
@@ -133,6 +136,17 @@ try {
   const i2r = await api(A, `/api/devices/${DEV}/commands`, { method: "POST", headers: key, body: JSON.stringify({ operation: "GET_METRICS" }) });
   const i2 = await json(i2r);
   check("same Idempotency-Key returns the same order (not resent)", i2r.status === 200 && i1?.id === i2?.id, `${i1?.id} vs ${i2?.id}`);
+
+  // Screenshot: the JPEG stays in the Durable Object, Postgres only gets its size
+  const sc = await json(await api(A, `/api/devices/${DEV}/commands`, { method: "POST", body: JSON.stringify({ operation: "SCREENSHOT" }) }));
+  const scDone = await waitStatus(A, sc.id, ["COMPLETED"]);
+  check("SCREENSHOT completes without storing the image in Postgres",
+    scDone?.status === "COMPLETED" && scDone.result?.width === 1 && !("image" in (scDone.result ?? {})), JSON.stringify(scDone));
+  const shot = await api(A, `/api/devices/${DEV}/screen`);
+  const bytes = new Uint8Array(await shot.arrayBuffer());
+  check("owner downloads the latest screenshot as JPEG", shot.status === 200 && shot.headers.get("content-type") === "image/jpeg"
+    && bytes[0] === 0xff && bytes[1] === 0xd8, `${shot.status} ${bytes.length}`);
+  check("user B cannot see A's screen", (await api(B, `/api/devices/${DEV}/screen`)).status === 404);
 
   // Isolation: user B
   const bCmd = await api(B, `/api/devices/${DEV}/commands`, { method: "POST", body: JSON.stringify({ operation: "GET_STATUS" }) });

@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
   AppWindow, CalendarClock, CalendarDays, Check, ChevronRight, Clock, Copy, Cpu, Download, Ellipsis, HardDrive, Info, LogOut,
-  MemoryStick, Monitor, Moon, Pencil, Play, Plus, Power, RotateCw, Thermometer, Timer, Trash2,
+  MemoryStick, Monitor, MonitorPlay, Moon, Pencil, Play, Plus, Power, RotateCw, Thermometer, Timer, Trash2,
 } from "lucide-react";
 import type { Session } from "@supabase/supabase-js";
 import {
@@ -119,6 +119,7 @@ function DeviceDetailInner({ data, device, go, confirm, setConfirm, menu, setMen
   const s = data.status[device.id], on = !!s?.online, disk = diskTotals(s);
   const { run, busy, toast } = useCommandRunner(device, data.reload);
   const [apps, setApps] = useState(false);
+  const [screen, setScreen] = useState(false);
   const sleepOk = s?.system_info?.sleep_supported !== false;
 
   const actions: { op: string; label: ReactNode; icon: ReactNode; danger?: boolean; disabled?: boolean; onClick: () => void }[] = [
@@ -162,8 +163,14 @@ function DeviceDetailInner({ data, device, go, confirm, setConfirm, menu, setMen
           <span className="grow"><strong>Aplicaciones abiertas</strong><small className="muted">Ver qué está abierto y cerrarlo</small></span>
           <ChevronRight size={20} className="muted" />
         </button>
+        <button className="card apps-entry" disabled={!on} onClick={() => setScreen(true)}>
+          <MonitorPlay size={24} className="accent" />
+          <span className="grow"><strong>Ver pantalla</strong><small className="muted">Solo ver lo que hay en el PC, sin manejarlo</small></span>
+          <ChevronRight size={20} className="muted" />
+        </button>
       </div>
       {apps && <AppsSheet device={device} onClose={() => setApps(false)} />}
+      {screen && <ScreenSheet device={device} onClose={() => setScreen(false)} />}
 
       {toast && <div className={`toast ${toast.tone}`} role="status">{toast.tone === "ok" && <Check size={18} />}{toast.text}</div>}
 
@@ -179,6 +186,43 @@ function DeviceDetailInner({ data, device, go, confirm, setConfirm, menu, setMen
       )}
       {menu && <DeviceMenu device={device} onClose={() => setMenu(false)} go={go} reload={data.reload} />}
     </>
+  );
+}
+
+/** View-only: asks the agent for a screenshot and shows it. There is no way to send clicks or keys. */
+function ScreenSheet({ device, onClose }: { device: Device; onClose: () => void }) {
+  const [img, setImg] = useState<{ url: string; at: number } | null>(null);
+  const [busy, setBusy] = useState(false), [auto, setAuto] = useState(false), [err, setErr] = useState("");
+
+  async function take() {
+    setBusy(true); setErr("");
+    try {
+      const c = await runCommand(device.id, "SCREENSHOT");
+      if (c.status !== "COMPLETED") throw new Error(c.error ?? "TIMEOUT");
+      const { data } = await supabase.auth.getSession();
+      const res = await fetch(`/api/devices/${device.id}/screen`, { headers: { Authorization: `Bearer ${data.session?.access_token ?? ""}` } });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const url = URL.createObjectURL(await res.blob());
+      setImg({ url, at: Number(res.headers.get("X-Taken-At")) || Date.now() }); // the effect below frees the previous one
+    } catch (e) { setErr(errText((e as Error).message)); setAuto(false); }
+    setBusy(false);
+  }
+  useEffect(() => { take(); }, [device.id]);
+  // Every 10 s at most: each refresh is 2 API calls and the limit is 30 per minute.
+  useEffect(() => { if (!auto || busy) return; const t = setTimeout(take, 10_000); return () => clearTimeout(t); }, [auto, busy, img]);
+  useEffect(() => () => { if (img) URL.revokeObjectURL(img.url); }, [img]);
+
+  return (
+    <Sheet title="Pantalla" onClose={onClose}>
+      <div className="apps-head">
+        <p className="muted small">{device.name}{img ? ` · ${new Date(img.at).toLocaleTimeString("es-ES")}` : ""} · solo ver, no se puede manejar.</p>
+        <button className="icon-btn" aria-label="Actualizar captura" onClick={take} disabled={busy}><RotateCw size={18} /></button>
+      </div>
+      {err && <p className="notice bad">{err}</p>}
+      {img ? <a href={img.url} target="_blank" rel="noreferrer"><img className="screen-shot" src={img.url} alt={`Pantalla de ${device.name}`} /></a>
+        : !err && <div className="apps-loading"><span className="spinner" /> Capturando la pantalla…</div>}
+      <label className="screen-auto"><span>Actualizar cada 10 s</span><Toggle on={auto} onChange={setAuto} label="Actualizar cada 10 segundos" /></label>
+    </Sheet>
   );
 }
 

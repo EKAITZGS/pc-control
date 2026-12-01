@@ -32,6 +32,9 @@ switch (args.FirstOrDefault()?.ToLowerInvariant() ?? (WindowsServiceHelpers.IsWi
     case "apps":
         Console.Write(Apps.ListJson());
         return 0;
+    case "screen":
+        try { Console.Write(ScreenCapture.CaptureJson()); return 0; }
+        catch { return 1; } // empty output tells the service the screen could not be read
     case "close":
         if (args.Length < 2 || !int.TryParse(args[1], out var closePid) || closePid <= 4) return Fail("Usage: close <pid>");
         Console.Write(Apps.PostClose(closePid));

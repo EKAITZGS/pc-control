@@ -10,7 +10,7 @@ export const COMMAND_TTL_MS = 60_000;
 export const HEARTBEAT = '{"type":"HEARTBEAT"}';
 export const HEARTBEAT_ACK = '{"type":"HEARTBEAT_ACK"}';
 
-export const OPERATIONS = ["SHUTDOWN", "RESTART", "SLEEP", "GET_STATUS", "GET_METRICS", "GET_SYSTEM_INFO", "LIST_APPS", "CLOSE_APP"] as const;
+export const OPERATIONS = ["SHUTDOWN", "RESTART", "SLEEP", "GET_STATUS", "GET_METRICS", "GET_SYSTEM_INFO", "LIST_APPS", "CLOSE_APP", "SCREENSHOT"] as const;
 export type Operation = (typeof OPERATIONS)[number];
 export const CONFIRM_REQUIRED: readonly Operation[] = ["SHUTDOWN", "RESTART"];
 
@@ -78,7 +78,7 @@ export type ValidationResult = { ok: true; msg: Envelope<AgentMessageType> } | {
 
 /** Validates a message received from an agent. `deviceId` is the authenticated socket's device. */
 export function validateAgentMessage(raw: string, deviceId: string, now = Date.now()): ValidationResult {
-  // 256 KB: LIST_APPS results carry one small PNG icon per app (Cloudflare caps a message at 1 MB).
+  // 256 KB: LIST_APPS carries one small PNG icon per app and SCREENSHOT a ≤180 KB JPEG (Cloudflare caps a message at 1 MB).
   if (raw.length > 256 * 1024) return { ok: false, error: "TOO_LARGE" };
   let m: unknown;
   try { m = JSON.parse(raw); } catch { return { ok: false, error: "INVALID_JSON" }; }

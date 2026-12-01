@@ -17,6 +17,8 @@ export class DeviceHub extends DurableObject<SupabaseEnv> {
     for (const t of ["metrics_min", "metrics_hour"])
       ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS ${t} (ts INTEGER PRIMARY KEY, n INTEGER NOT NULL DEFAULT 1,
         cpu REAL, ram REAL, temp REAL, disk REAL)`);
+    // Only the latest screenshot is kept (one row), never in Postgres.
+    ctx.storage.sql.exec("CREATE TABLE IF NOT EXISTS screen (id INTEGER PRIMARY KEY CHECK (id = 1), ts INTEGER NOT NULL, jpeg BLOB NOT NULL)");
     // v0.3: GPU temperature. SQLite has no ADD COLUMN IF NOT EXISTS, so check the schema first.
     for (const t of ["metrics_min", "metrics_hour"])
       if (!ctx.storage.sql.exec(`SELECT 1 FROM pragma_table_info('${t}') WHERE name = 'gpu'`).toArray().length)
@@ -48,6 +50,22 @@ export class DeviceHub extends DurableObject<SupabaseEnv> {
     sql.exec("DELETE FROM metrics_hour WHERE ts < ?", now - 30 * 86_400_000);
   }
 
+  /** SCREENSHOT results: stores the JPEG here and leaves only its size in the order's result. */
+  private keepScreenshot(result: unknown) {
+    const r = result as { image?: unknown; width?: unknown; height?: unknown } | undefined;
+    if (typeof r?.image !== "string") return result;
+    const jpeg = Uint8Array.from(atob(r.image), (c) => c.charCodeAt(0));
+    if (jpeg[0] !== 0xff || jpeg[1] !== 0xd8) return { error: "NOT_JPEG" }; // only serve what is really a JPEG
+    this.ctx.storage.sql.exec("INSERT OR REPLACE INTO screen (id, ts, jpeg) VALUES (1, ?, ?)", Date.now(), jpeg.buffer);
+    return { width: r.width, height: r.height };
+  }
+
+  private screen() {
+    const row = this.ctx.storage.sql.exec<{ ts: number; jpeg: ArrayBuffer }>("SELECT ts, jpeg FROM screen WHERE id = 1").toArray()[0];
+    if (!row) return new Response(null, { status: 404 });
+    return new Response(row.jpeg, { headers: { "Content-Type": "image/jpeg", "Cache-Control": "no-store", "X-Taken-At": String(row.ts) } });
+  }
+
   private metrics(range: string | null) {
     const now = Date.now();
     const span: Record<string, [string, number]> = {
@@ -64,7 +82,9 @@ export class DeviceHub extends DurableObject<SupabaseEnv> {
     if (path === "/connect") return this.acceptAgent(req);
     if (path === "/command") return Response.json(await this.send(await req.json()));
     if (path === "/metrics") return Response.json(this.metrics(new URL(req.url).searchParams.get("range")));
+    if (path === "/screen") return this.screen();
     if (path === "/disconnect") {
+      this.ctx.storage.sql.exec("DELETE FROM screen");
       for (const ws of this.ctx.getWebSockets()) ws.close(4001, "REVOKED");
       return new Response(null, { status: 204 });
     }
@@ -137,7 +157,7 @@ export class DeviceHub extends DurableObject<SupabaseEnv> {
     if (t) {
       // device_id filter: a device can only touch its own orders. status filter: states only move forward.
       const body: Record<string, unknown> = { status: t.to, [t.stamp]: now };
-      if (msg.type === "COMMAND_COMPLETED") body.result = msg.payload.result ?? null;
+      if (msg.type === "COMMAND_COMPLETED") body.result = this.keepScreenshot(msg.payload.result) ?? null;
       if (msg.type === "COMMAND_FAILED") body.error = msg.payload.error;
       await patch(this.env, `commands?id=eq.${msg.command_id}&device_id=eq.${deviceId}&status=in.(${t.from})`, body);
       return;

@@ -138,10 +138,14 @@ async function route(req: Request, env: Env): Promise<Response> {
     return ((await res.json()) as unknown[]).length ? new Response(null, { status: 204 }) : err(404, "NOT_FOUND");
   }
 
-  const m = pathname.match(/^\/api\/devices\/([^/]+)(\/commands|\/metrics)?$/);
+  const m = pathname.match(/^\/api\/devices\/([^/]+)(\/commands|\/metrics|\/screen)?$/);
   if (!m || !isUuid(m[1])) return err(404, "NOT_FOUND");
   const deviceId = m[1];
 
+  if (m[2] === "/screen" && req.method === "GET") {
+    if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
+    return hub(env, deviceId).fetch("https://hub/screen");
+  }
   if (m[2] === "/metrics" && req.method === "GET") {
     if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
     const range = new URL(req.url).searchParams.get("range");

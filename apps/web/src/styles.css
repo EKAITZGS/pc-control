@@ -155,6 +155,8 @@ input:focus, select:focus { outline: none; border-color: var(--green); }
 .apps-entry strong { display: block; font-size: 14.5px; }
 .apps-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
 .apps-head p { flex: 1; }
+.screen-shot { display: block; width: 100%; border-radius: 12px; border: 1px solid var(--border); background: #000; }
+.screen-auto { display: flex; align-items: center; justify-content: space-between; margin-top: 14px; }
 .apps-loading { display: flex; align-items: center; justify-content: center; gap: 12px; padding: 28px 0; color: var(--muted); }
 .apps-list { list-style: none; margin: 0; padding: 0; }
 .apps-list li { display: flex; align-items: center; gap: 12px; padding: 12px 0; border-top: 1px solid var(--border); }
