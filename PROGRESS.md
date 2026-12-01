@@ -62,3 +62,10 @@
 - CPU: media desde la lectura anterior (antes 500 ms por minuto, perdía los picos).
 - Iconos de apps abiertas (PNG 32 px en LIST_APPS); mensajes del agente hasta 256 KB.
 - Iconos PNG del logo (iPhone 180, manifest 192/512, favicon) y `app.ico` del agente → punto 3 de Pendiente resuelto. Sin probar en el iPhone (hay que reinstalar la app de inicio para que iOS coja el icono).
+
+### 2026-12-01 — Ver pantalla (agente 0.5.0)
+- Solo ver, sin control: operación SCREENSHOT (monitor principal, JPEG ≤180 KB, 1600×900 en el PC real ≈100 KB).
+- La imagen no pasa por Postgres: el Durable Object guarda solo la última (`GET /api/devices/:id/screen`, solo el dueño) y se borra al desvincular.
+- E2E 31/31 en producción (incluye captura simulada, descarga del dueño y 404 para otro usuario). El PC real está en 0.5.0 y conectado.
+- Sin probar: la captura pedida desde el móvil a través del servicio (solo el usuario puede, con su cuenta). Con el PC bloqueado da SCREEN_UNAVAILABLE.
+- Se juntó con el 0.4.0 de otra sesión (instalación con doble clic): por eso esta versión es la 0.5.0.
