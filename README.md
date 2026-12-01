@@ -32,22 +32,3 @@ npm install
 npm run check        # tsc + tests + bundle del Worker
 cd apps/api; npx wrangler dev --persist-to C:/tmp/pcc-state
 ```
-
-## Configuración (lo que tienes que hacer tú)
-
-### 1. Supabase
-1. Crea un proyecto en https://supabase.com/dashboard.
-2. **SQL Editor** → pega y ejecuta `supabase/migrations/20261130000000_initial_schema.sql`.
-3. **Authentication → Sign In / Providers → Email**: activa *Confirm email*.
-4. **Project Settings → JWT Keys**: comprueba que usa claves de firma **asimétricas** (ECC/RSA). El Worker verifica los tokens con el JWKS; si el proyecto sigue con el secreto HS256 heredado, pulsa *Migrate* o *Rotate*.
-5. Necesito de ti: la **Project URL** (`https://xxxx.supabase.co`). La **secret key** (`sb_secret_…`) no me la pegues en el chat: la guardas tú en el paso 2.3.
-
-### 2. Cloudflare
-1. `cd apps/api; npx wrangler login`
-2. Pon tu Project URL en `apps/api/wrangler.jsonc` → `vars.SUPABASE_URL`.
-3. `npx wrangler secret put SUPABASE_SECRET_KEY` (pega la secret key cuando te la pida).
-4. En local: copia `apps/api/.dev.vars.example` como `.dev.vars` y pon la clave allí (está en `.gitignore`).
-5. `npx wrangler deploy`: solo cuando lo decidas. El CI no despliega.
-
-### 3. .NET (para la fase 2)
-Instala el SDK de .NET 10: `winget install Microsoft.DotNet.SDK.10`
