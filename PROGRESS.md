@@ -69,3 +69,9 @@
 - E2E 31/31 en producción (incluye captura simulada, descarga del dueño y 404 para otro usuario). El PC real está en 0.5.0 y conectado.
 - Sin probar: la captura pedida desde el móvil a través del servicio (solo el usuario puede, con su cuenta). Con el PC bloqueado da SCREEN_UNAVAILABLE.
 - Se juntó con el 0.4.0 de otra sesión (instalación con doble clic): por eso esta versión es la 0.5.0.
+
+### 2026-12-01 — Abrir aplicaciones (agente 0.6.0)
+- Solo accesos del menú Inicio (87 en el PC real, sin desinstaladores ni herramientas de administración de Windows), con icono.
+- LAUNCH_APP lleva solo un id (16 hex) de esa lista; el agente vuelve a leer el menú y abre el que coincide. Rutas y comandos se rechazan (prueba unitaria + E2E).
+- Mensajes del agente hasta 512 KB (la lista con iconos son ~210 KB). E2E 32/32 en producción; el PC real está en 0.6.0.
+- Sin probar: abrir una app desde el móvil a través del servicio (solo el usuario). Las apps de la Microsoft Store que no tienen acceso .lnk no salen.
