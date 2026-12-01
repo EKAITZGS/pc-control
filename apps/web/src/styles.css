@@ -323,9 +323,6 @@ img.app-badge { padding: 4px; object-fit: contain; }
 .site-list .chip button { display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
 .site-add { display: flex; gap: 8px; width: 100%; margin-top: 4px; }
 .site-add input { flex: 1; min-width: 0; }
-.seg { display: flex; gap: 4px; padding: 4px; margin-bottom: 12px; border-radius: 12px; background: var(--surface); }
-.seg button { flex: 1; padding: 8px; border: 0; border-radius: 9px; background: none; color: var(--muted); font: inherit; font-weight: 600; cursor: pointer; }
-.seg button.on { background: var(--card); color: var(--text); }
 .live-wrap { position: relative; }
 .live-wrap canvas { aspect-ratio: 16 / 9; }
 .live-badge { position: absolute; top: 8px; left: 8px; padding: 3px 8px; border-radius: 999px; background: rgba(0,0,0,.6); color: #ff4d4d; font-size: 12px; font-weight: 700; }
