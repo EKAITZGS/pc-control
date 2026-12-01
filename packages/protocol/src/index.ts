@@ -27,7 +27,9 @@ export const AGENT_EVENTS = ["UNLOCK_ATTEMPT", "GAME_BLOCKED"] as const;
 export type AgentPolicy = { lock: boolean; reason: "MANUAL" | "SCHEDULE" | null; tracking: boolean;
   /** Close games as soon as they are in the foreground (outside game hours or daily limit reached); the PC stays usable. */
   block_games: boolean; games_reason: "MANUAL" | "SCHEDULE" | "LIMIT" | null;
-  games_extra: string[]; games_ignored: string[] };
+  games_extra: string[]; games_ignored: string[];
+  /** Websites, enforced through the browsers' own policies: BLOCK = block web_block; STUDY = only web_allow. */
+  web_mode: "BLOCK" | "STUDY" | null; web_block: string[]; web_allow: string[] };
 export type AgentMessageType = (typeof AGENT_MESSAGE_TYPES)[number];
 
 export interface Envelope<T extends string = string, P = Record<string, unknown>> {

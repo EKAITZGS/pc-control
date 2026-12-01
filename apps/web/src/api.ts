@@ -66,7 +66,7 @@ const ERRORS: Record<string, string> = {
   INVALID_TIME: "Hora no válida", EXPIRED: "La orden caducó", DEVICE_UNLINKED: "El ordenador se desvinculó",
   NO_USER_SESSION: "No hay nadie con la sesión iniciada en Windows", APP_PROTECTED: "Esta aplicación está protegida y no se puede cerrar desde aquí",
   OPERATION_NOT_ALLOWED: "Actualiza el agente del PC a la última versión", INVALID_PARAMS: "Petición no válida",
-  INVALID_MINUTES: "Elige entre 15 minutos y 12 horas", INVALID_TIMEZONE: "Zona horaria no válida",
+  INVALID_MINUTES: "Elige entre 15 minutos y 12 horas", INVALID_TIMEZONE: "Zona horaria no válida", INVALID_WEBSITE: "Web no válida (escribe solo el dominio, p. ej. twitch.tv)",
   APP_NOT_FOUND: "Esa aplicación ya no está en el menú Inicio del PC",
   SCREEN_UNAVAILABLE: "No se puede ver la pantalla: el PC está bloqueado o mostrando un aviso de Windows",
 };

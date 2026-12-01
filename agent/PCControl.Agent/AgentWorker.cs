@@ -127,7 +127,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
         try
         {
             var m = JsonNode.Parse(text)!.AsObject();
-            if ((string?)m["type"] == "POLICY") { Parental.Apply(m["payload"]); log.LogInformation("Policy: lock={Lock} ({Reason})", Parental.Current.Lock, Parental.Current.Reason); return; }
+            if ((string?)m["type"] == "POLICY") { Parental.Apply(m["payload"]); log.LogInformation("Policy: lock={Lock} ({Reason}) games={Games} web={Web}", Parental.Current.Lock, Parental.Current.Reason, Parental.Current.BlockGames, Parental.Current.WebMode); return; }
             if ((string?)m["type"] != "COMMAND_REQUEST" || (int?)m["protocol_version"] != 1) return;
             if (!Guid.TryParse((string?)m["device_id"], out var dev) || dev != _cfg.DeviceId) return;
             if (!Guid.TryParse((string?)m["command_id"], out commandId)) return;

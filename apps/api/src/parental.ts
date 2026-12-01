@@ -8,6 +8,7 @@ export type Settings = {
   allowed_from: string | null; allowed_to: string | null; notify_night: boolean; night_from: string; night_to: string;
   notify_unlock_attempt: boolean; games_extra: string[]; games_ignored: string[];
   games_blocked: boolean; games_from: string | null; games_to: string | null; notify_power_on: boolean; notify_power_off: boolean;
+  web_mode: "BLOCK" | "STUDY" | null; web_block: string[]; web_allow: string[];
   devices?: { name: string } | null;
 };
 
@@ -15,6 +16,7 @@ export type Settings = {
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d(:00)?$/;
 const EXE = /^[\w .()+-]{1,116}\.exe$/i;
+const HOST = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/; // a domain like "twitch.tv" (covers its subdomains)
 const BOOLS = ["locked", "tracking", "notify_game_start", "notify_night", "notify_unlock_attempt", "notify_power_on", "notify_power_off", "games_blocked"] as const;
 const MINUTES = ["notify_game_minutes", "daily_game_limit"] as const;
 
@@ -35,6 +37,10 @@ export function parseSettingsPatch(raw: unknown): { patch: Record<string, unknow
     else if (k === "games_extra" || k === "games_ignored") {
       if (!Array.isArray(v) || v.length > 50 || !v.every((x) => typeof x === "string" && EXE.test(x))) return { error: "INVALID_REQUEST" };
       patch[k] = [...new Set(v.map((x: string) => x.toLowerCase()))];
+    } else if (k === "web_mode") { if (v !== null && v !== "BLOCK" && v !== "STUDY") return { error: "INVALID_REQUEST" }; patch[k] = v; }
+    else if (k === "web_block" || k === "web_allow") {
+      if (!Array.isArray(v) || v.length > 100 || !v.every((x) => typeof x === "string" && HOST.test(x))) return { error: "INVALID_WEBSITE" };
+      patch[k] = [...new Set(v)];
     } else return { error: "INVALID_REQUEST" };
   }
   for (const w of ["allowed", "games"]) // time windows are set or cleared as a pair
@@ -66,7 +72,8 @@ export function computePolicy(s: Settings, minute: number, gameMinutesToday: num
     : s.tracking && s.daily_game_limit && gameMinutesToday >= s.daily_game_limit ? "LIMIT" : null;
   const reason = s.locked ? "MANUAL" : s.allowed_from && s.allowed_to && !inWindow(minute, s.allowed_from, s.allowed_to) ? "SCHEDULE" : null;
   return { lock: reason !== null, reason, block_games: games_reason !== null, games_reason,
-    tracking: s.tracking, games_extra: s.games_extra, games_ignored: s.games_ignored };
+    tracking: s.tracking, games_extra: s.games_extra, games_ignored: s.games_ignored,
+    web_mode: s.web_mode ?? null, web_block: s.web_block ?? [], web_allow: s.web_allow ?? [] };
 }
 
 // ---------- notifications ----------

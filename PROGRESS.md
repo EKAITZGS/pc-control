@@ -85,3 +85,16 @@
 - Sin probar en real: el bloqueo y el re-bloqueo en el PC físico, los avisos en el iPhone y la detección de juegos con un juego abierto.
 - Requisito: la cuenta de Windows del niño debe ser estándar (con administrador puede parar el servicio).
 - Pendiente (Fase B): pantalla en directo por vídeo.
+
+### 2026-12-01 — Juegos y encendido (agente 0.8.0)
+- «Bloquear juegos» (el PC se puede usar, el juego en primer plano se cierra cada 3 s: primero como su X, si no responde se fuerza), «Horario de juegos», y el límite diario ahora cierra juegos en vez de bloquear el PC. Aviso «Juego cerrado».
+- Avisos de encendido (al conectar con <10 min de uptime) y apagado (3 min sin conexión).
+- Quitada la señal de «juego de Steam en curso»: podía cerrar el navegador. Navegadores, Discord, Spotify, OBS y reproductores nunca cuentan como juego.
+- E2E 43/43 en producción. PC real en 0.8.0 y conectado. Sin probar en real: el cierre de un juego de verdad y los avisos en el iPhone.
+
+### 2026-12-01 — Webs y modo estudio (agente 0.9.0)
+- «Bloquear webs» (lista editable; por defecto twitch.tv, youtube.com, kick.com, tiktok.com, instagram.com) y «Modo estudio» (solo la lista de webs de clase: Google/Drive/Docs/Classroom, Office/Microsoft 365/Teams, Wikipedia).
+- El agente (SYSTEM) escribe las políticas oficiales de navegador en HKLM: Chrome, Edge y Brave `URLBlocklist`/`URLAllowlist`; Firefox `WebsiteFilter`. Al quitarlo borra solo esas claves. Una cuenta estándar no las puede cambiar.
+- Firefox lee las políticas al arrancar (se aplica al volver a abrirlo). Otros navegadores (Opera, portables) no se cubren.
+- Dominios validados en el servidor y en el agente (sin `*`, rutas ni esquemas). 33 unitarias API + 15 protocolo; E2E 45/45 en producción.
+- Sin probar en real: la instalación del 0.9.0 en el PC (UAC cancelado) y el bloqueo en Chrome/Edge/Firefox de verdad.

@@ -318,3 +318,8 @@ img.app-badge { padding: 4px; object-fit: contain; }
 .notes-list { list-style: none; padding: 4px 14px; }
 .notes-list li { display: flex; flex-direction: column; gap: 2px; padding: 12px 0; border-bottom: 1px solid var(--border); }
 .notes-list li:last-child { border-bottom: 0; }
+.site-list { display: flex; flex-wrap: wrap; gap: 6px; padding: 0 0 14px 34px; border-bottom: 1px solid var(--border); }
+.site-list .chip { display: inline-flex; align-items: center; gap: 2px; padding: 4px 4px 4px 10px; border-radius: 999px; background: var(--surface); font-size: 13px; }
+.site-list .chip button { display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
+.site-add { display: flex; gap: 8px; width: 100%; margin-top: 4px; }
+.site-add input { flex: 1; min-width: 0; }

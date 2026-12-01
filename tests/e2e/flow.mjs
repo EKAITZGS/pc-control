@@ -176,6 +176,12 @@ try {
   await sleep(1500);
   const gn = await json(await rest(A, `notifications?device_id=eq.${DEV}&select=title,body`));
   check("closed game creates a notification", Array.isArray(gn) && gn.some((n) => n.title === "Juego cerrado" && n.body.includes("Juego de prueba")), JSON.stringify(gn));
+  const sm = await api(A, `/api/devices/${DEV}/settings`, { method: "PATCH", body: JSON.stringify({ web_mode: "STUDY", web_allow: ["classroom.google.com", "docs.google.com"] }) });
+  await sleep(800);
+  const pw = inbox.map((t) => JSON.parse(t)).filter((m) => m.type === "POLICY").at(-1);
+  check("study mode sends POLICY web_mode=STUDY with the class sites", sm.status === 200 && pw?.payload?.web_mode === "STUDY"
+    && pw.payload.web_allow.join() === "classroom.google.com,docs.google.com" && pw.payload.web_block.includes("twitch.tv"), JSON.stringify(pw));
+  check("websites that are not plain domains are rejected", (await api(A, `/api/devices/${DEV}/settings`, { method: "PATCH", body: JSON.stringify({ web_block: ["*"] }) })).status === 400);
   const unlockRes = await api(A, `/api/devices/${DEV}/settings`, { method: "PATCH", body: JSON.stringify({ locked: false }) });
   await sleep(800);
   const policy2 = inbox.map((t) => JSON.parse(t)).filter((m) => m.type === "POLICY").at(-1);

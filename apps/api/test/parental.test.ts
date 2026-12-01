@@ -6,6 +6,7 @@ const base: Settings = {
   notify_game_minutes: null, daily_game_limit: null, allowed_from: null, allowed_to: null, notify_night: false,
   night_from: "23:00", night_to: "07:00", notify_unlock_attempt: true, games_extra: [], games_ignored: [],
   games_blocked: false, games_from: null, games_to: null, notify_power_on: false, notify_power_off: false,
+  web_mode: null, web_block: [], web_allow: [],
 };
 
 describe("parseSettingsPatch", () => {
@@ -66,5 +67,20 @@ describe("computePolicy", () => {
     expect(parseSettingsPatch({ games_from: "17:00", games_to: "20:00", notify_power_on: true }))
       .toEqual({ patch: { games_from: "17:00", games_to: "20:00", notify_power_on: true } });
     expect(parseSettingsPatch({ games_from: "17:00" })).toEqual({ error: "INVALID_TIME" });
+  });
+  it("passes the website mode and lists to the PC", () =>
+    expect(computePolicy({ ...base, web_mode: "STUDY", web_block: ["twitch.tv"], web_allow: ["docs.google.com"] }, 600, 0))
+      .toMatchObject({ web_mode: "STUDY", web_block: ["twitch.tv"], web_allow: ["docs.google.com"] }));
+});
+
+describe("websites", () => {
+  it("accepts domains and the two modes", () =>
+    expect(parseSettingsPatch({ web_mode: "BLOCK", web_block: ["twitch.tv", "kick.com", "twitch.tv"], web_allow: ["docs.google.com"] }))
+      .toEqual({ patch: { web_mode: "BLOCK", web_block: ["twitch.tv", "kick.com"], web_allow: ["docs.google.com"] } }));
+  it("rejects anything that is not a plain domain", () => {
+    for (const bad of ["*", "https://twitch.tv", "twitch", "TWITCH.TV", "twitch.tv/x", "a b.com", "-x.com", "x..com"])
+      expect(parseSettingsPatch({ web_block: [bad] }), bad).toEqual({ error: "INVALID_WEBSITE" });
+    expect(parseSettingsPatch({ web_mode: "ALL" })).toEqual({ error: "INVALID_REQUEST" });
+    expect(parseSettingsPatch({ web_allow: Array.from({ length: 101 }, (_, i) => `s${i}.com`) })).toEqual({ error: "INVALID_WEBSITE" });
   });
 });

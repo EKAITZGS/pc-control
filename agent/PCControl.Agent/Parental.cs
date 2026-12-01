@@ -12,7 +12,11 @@ namespace PCControl.Agent;
 /// </summary>
 public static class Parental
 {
-    public sealed record Policy(bool Lock, string? Reason, bool Tracking, string[] GamesExtra, string[] GamesIgnored, bool BlockGames = false);
+    public sealed record Policy(bool Lock, string? Reason, bool Tracking, string[] GamesExtra, string[] GamesIgnored, bool BlockGames = false,
+        string? WebMode = null, string[]? WebBlock = null, string[]? WebAllow = null)
+    {
+        public string WebKey => $"{WebMode}|{string.Join(',', WebBlock ?? [])}|{string.Join(',', WebAllow ?? [])}";
+    }
 
     static readonly string PolicyFile = Path.Combine(Identity.Dir, "policy.json");
     static readonly Lock gate = new();
@@ -24,11 +28,14 @@ public static class Parental
     public static void Apply(JsonNode? p)
     {
         if (p is null) return;
-        string[] list(string k) => p[k] is JsonArray a ? [.. a.Select(x => ((string?)x ?? "").ToLowerInvariant()).Where(x => x.Length is > 0 and <= 120).Take(50)] : [];
+        string[] list(string k) => p[k] is JsonArray a ? [.. a.Select(x => ((string?)x ?? "").ToLowerInvariant()).Where(x => x.Length is > 0 and <= 120).Take(100)] : [];
         var next = new Policy(p["lock"]?.GetValue<bool>() == true, (string?)p["reason"], p["tracking"]?.GetValue<bool>() == true,
-            list("games_extra"), list("games_ignored"), p["block_games"]?.GetValue<bool>() == true);
-        lock (gate) current = next;
+            list("games_extra"), list("games_ignored"), p["block_games"]?.GetValue<bool>() == true,
+            (string?)p["web_mode"] is "BLOCK" or "STUDY" ? (string?)p["web_mode"] : null, list("web_block"), list("web_allow"));
+        Policy prev;
+        lock (gate) { prev = current; current = next; }
         try { File.WriteAllText(PolicyFile, JsonSerializer.Serialize(next)); } catch { /* still enforced in memory */ }
+        if (prev.WebKey != next.WebKey) WebFilter.Apply(next.WebMode, next.WebBlock ?? [], next.WebAllow ?? []);
     }
 
     static Policy Load()

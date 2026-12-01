@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Ban, Bell, Clock, Gamepad2, Lock, LockOpen, Moon, Power, PowerOff, ShieldCheck } from "lucide-react";
+import { Ban, Bell, BookOpen, Clock, Gamepad2, Globe, Lock, LockOpen, Moon, Power, PowerOff, ShieldCheck, X } from "lucide-react";
 import { ago, api, errText, supabase, VAPID_PUBLIC_KEY } from "./api";
 import type { Data } from "./data";
 import { Header, Sheet, Toggle } from "./ui";
@@ -9,6 +9,7 @@ type Settings = {
   notify_game_minutes: number | null; daily_game_limit: number | null; allowed_from: string | null; allowed_to: string | null;
   notify_night: boolean; night_from: string; night_to: string; notify_unlock_attempt: boolean; games_extra: string[]; games_ignored: string[];
   games_blocked: boolean; games_from: string | null; games_to: string | null; notify_power_on: boolean; notify_power_off: boolean;
+  web_mode: "BLOCK" | "STUDY" | null; web_block: string[]; web_allow: string[];
 };
 type UsageRow = { day: string; exe: string; app: string; game: number; minutes: number };
 type Note = { id: number; title: string; body: string; created_at: string };
@@ -164,6 +165,22 @@ export function Parental({ data, id }: { data: Data; id: string }) {
         </div>
       </div>
 
+      <h2 className="section-title">Internet</h2>
+      <div className="card settings-list">
+        <Row icon={<Globe size={22} />} title="Bloquear webs" sub={s.web_mode === "BLOCK" ? "Las webs de la lista no se abren en Chrome, Edge, Brave ni Firefox" : "Las webs de la lista se pueden abrir"}>
+          <Toggle on={s.web_mode === "BLOCK"} label="Bloquear webs" onChange={(on) => ask(on
+            ? { title: "¿Bloquear las webs de la lista?", text: `${s.web_block.join(", ") || "(lista vacía)"}. Saldrá «bloqueado por el administrador». En Firefox, al volver a abrirlo.`, patch: { web_mode: "BLOCK" }, danger: true, ok: "Bloquear webs" }
+            : { title: "¿Desbloquear las webs?", text: "Se podrán abrir otra vez.", patch: { web_mode: null } })} />
+        </Row>
+        <SiteList sites={s.web_block} busy={busy} placeholder="p. ej. twitch.tv" onChange={(list, what) => ask({ title: what, text: "La lista de webs bloqueadas.", patch: { web_block: list } })} />
+        <Row icon={<BookOpen size={22} />} title="Modo estudio" sub={s.web_mode === "STUDY" ? "Solo se abren las webs de clase" : "Solo deja entrar a las webs de clase"}>
+          <Toggle on={s.web_mode === "STUDY"} label="Modo estudio" onChange={(on) => ask(on
+            ? { title: "¿Activar el modo estudio?", text: `Solo se podrá entrar a: ${s.web_allow.join(", ") || "(ninguna)"}. Todo lo demás saldrá bloqueado. En Firefox, al volver a abrirlo.`, patch: { web_mode: "STUDY" }, danger: true, ok: "Activar" }
+            : { title: "¿Quitar el modo estudio?", text: "Se podrá entrar a cualquier web.", patch: { web_mode: null } })} />
+        </Row>
+        <SiteList sites={s.web_allow} busy={busy} placeholder="p. ej. classroom.google.com" onChange={(list, what) => ask({ title: what, text: "La lista de webs de clase (modo estudio).", patch: { web_allow: list } })} />
+      </div>
+
       {/* Alerts */}
       <h2 className="section-title">Avisos al móvil</h2>
       <div className="card settings-list">
@@ -198,9 +215,9 @@ export function Parental({ data, id }: { data: Data; id: string }) {
       </>)}
 
       <button className="btn danger-outline" disabled={busy} onClick={() => ask({ title: "¿Desactivar todo el control parental?", danger: true, ok: "Desactivar todo",
-        text: "Se desbloquea el PC y los juegos, y se quitan límites, horarios, registro y avisos de este ordenador.",
+        text: "Se desbloquea el PC, los juegos y las webs, y se quitan límites, horarios, registro y avisos de este ordenador.",
         patch: { locked: false, tracking: false, daily_game_limit: null, allowed_from: null, allowed_to: null, notify_game_start: false, notify_game_minutes: null,
-          notify_night: false, games_blocked: false, games_from: null, games_to: null, notify_power_on: false, notify_power_off: false } })}>
+          notify_night: false, games_blocked: false, games_from: null, games_to: null, notify_power_on: false, notify_power_off: false, web_mode: null } })}>
         Desactivar todo
       </button>
       <p className="muted small center-text">Para que no se pueda saltar, la cuenta de Windows del niño debe ser <b>estándar</b> (sin permisos de administrador).</p>
@@ -214,6 +231,24 @@ export function Parental({ data, id }: { data: Data; id: string }) {
         </Sheet>
       )}
     </>
+  );
+}
+
+/** "https://www.Twitch.tv/x" → "twitch.tv" (what the browsers' policies expect). */
+const domain = (t: string) => t.trim().toLowerCase().replace(/^[a-z]+:\/\//, "").replace(/^www\./, "").split(/[/?#:]/)[0];
+
+/** A list of websites: tap × to remove, type a domain to add. Each change goes through the Aceptar/Cancelar sheet. */
+function SiteList({ sites, busy, placeholder, onChange }: { sites: string[]; busy: boolean; placeholder: string; onChange: (list: string[], what: string) => void }) {
+  const [text, setText] = useState("");
+  const add = () => { const d = domain(text); if (d && !sites.includes(d)) onChange([...sites, d], `¿Añadir ${d}?`); setText(""); };
+  return (
+    <div className="site-list">
+      {sites.map((x) => <span key={x} className="chip">{x}<button aria-label={`Quitar ${x}`} disabled={busy} onClick={() => onChange(sites.filter((y) => y !== x), `¿Quitar ${x}?`)}><X size={14} /></button></span>)}
+      <form className="site-add" onSubmit={(e) => { e.preventDefault(); add(); }}>
+        <input value={text} onChange={(e) => setText(e.target.value)} placeholder={placeholder} aria-label="Añadir web" inputMode="url" autoCapitalize="none" />
+        <button className="btn small primary" disabled={busy || !domain(text)}>Añadir</button>
+      </form>
+    </div>
   );
 }
 
