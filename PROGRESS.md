@@ -118,4 +118,4 @@
 - Servidor: `POST /api/devices/:id/live` (dueño) da un ticket de un solo uso (30 s); el móvil abre `wss://…/api/live/:id?t=…` (los WebSocket del navegador no llevan cabeceras). El Durable Object etiqueta los sockets (`agent` / `viewer`, máx. 3), reenvía los frames sin tocarlos y avisa al PC con `LIVE {on, restart}`; el PC para si se cierra el último visor o tras 60 s sin keep-alive.
 - Móvil: «Ver pantalla» abre en directo (WebCodecs; Annex B → AVCC + avcC) con pestaña «Captura» de reserva; si el móvil no tiene WebCodecs, solo captura.
 - Probado: grabación local de 45 frames en 3,5 s, ffmpeg la decodifica sin errores; las funciones reales de `Live.tsx` decodifican 45/45 en Chromium. E2E 52/52 en producción.
-- Sin probar: en el iPhone de verdad (Safari WebCodecs) y la latencia real por datos móviles.
+- Probado por el usuario en su iPhone: funciona. Sin medir: la latencia por datos móviles.
