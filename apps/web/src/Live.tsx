@@ -1,0 +1,85 @@
+import { useEffect, useRef, useState } from "react";
+import { api, errText } from "./api";
+
+export const liveSupported = typeof window !== "undefined" && "VideoDecoder" in window;
+
+/** Annex B (00 00 01 start codes) → NAL units. */
+export function nalUnits(d: Uint8Array): Uint8Array[] {
+  const starts: number[] = [];
+  for (let i = 0; i + 2 < d.length; i++) if (d[i] === 0 && d[i + 1] === 0 && d[i + 2] === 1) { starts.push(i + 3); i += 2; }
+  return starts.map((s, k) => {
+    let end = k + 1 < starts.length ? starts[k + 1] - 3 : d.length;
+    if (end > s && d[end - 1] === 0) end--; // 4-byte start code of the next one
+    return d.subarray(s, end);
+  });
+}
+
+/** Length-prefixed (AVCC) access unit, the form every WebCodecs implementation accepts with an avcC description. */
+export function toAvcc(nals: Uint8Array[]): Uint8Array {
+  const out = new Uint8Array(nals.reduce((n, x) => n + 4 + x.length, 0));
+  let o = 0;
+  for (const n of nals) { new DataView(out.buffer).setUint32(o, n.length); out.set(n, o + 4); o += 4 + n.length; }
+  return out;
+}
+
+/** Decoder config from a keyframe's SPS/PPS, or null when they are missing. */
+export function configFrom(nals: Uint8Array[]): VideoDecoderConfig | null {
+  const sps = nals.find((n) => (n[0] & 31) === 7), pps = nals.find((n) => (n[0] & 31) === 8);
+  if (!sps || !pps || sps.length < 4) return null;
+  const hex = (b: number) => b.toString(16).padStart(2, "0");
+  const avcC = new Uint8Array([1, sps[1], sps[2], sps[3], 0xff, 0xe1, sps.length >> 8, sps.length & 255, ...sps, 1, pps.length >> 8, pps.length & 255, ...pps]);
+  return { codec: `avc1.${hex(sps[1])}${hex(sps[2])}${hex(sps[3])}`, description: avcC, optimizeForLatency: true };
+}
+
+/** View-only live video of the PC's screen. Opening it starts the capture on the PC; closing it stops it. */
+export function LiveView({ deviceId, name }: { deviceId: string; name: string }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [live, setLive] = useState(false), [err, setErr] = useState("");
+
+  useEffect(() => {
+    let ws: WebSocket | undefined, dec: VideoDecoder | undefined, closed = false, waitKey = true;
+    const ping = setInterval(() => ws?.readyState === WebSocket.OPEN && ws.send("ping"), 20_000); // keeps the PC streaming
+    const fail = (m: string) => { if (!closed) { setErr(m); setLive(false); } };
+    (async () => {
+      try {
+        const { ticket } = await api<{ ticket: string }>(`/api/devices/${deviceId}/live`, { method: "POST" });
+        if (closed) return;
+        ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/api/live/${deviceId}?t=${ticket}`);
+        ws.binaryType = "arraybuffer";
+        ws.onclose = () => fail("El directo se ha cortado. Vuelve a abrirlo.");
+        ws.onmessage = (e) => {
+          const b = new Uint8Array(e.data as ArrayBuffer), key = b[0] === 1, nals = nalUnits(b.subarray(1));
+          if (!dec && key) {
+            const cfg = configFrom(nals);
+            if (!cfg) return;
+            dec = new VideoDecoder({
+              output: (f) => {
+                const c = canvas.current;
+                if (c) { if (c.width !== f.displayWidth) { c.width = f.displayWidth; c.height = f.displayHeight; } c.getContext("2d")!.drawImage(f, 0, 0); }
+                f.close(); setLive(true);
+              },
+              error: (x) => fail(`Este móvil no puede reproducir el directo (${x.message}).`),
+            });
+            dec.configure(cfg);
+          }
+          if (!dec || dec.state !== "configured") return;
+          if (dec.decodeQueueSize > 8) waitKey = true; // falling behind: drop until the next keyframe (every 2 s)
+          if (waitKey && !key) return;
+          waitKey = false;
+          dec.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: Math.round(performance.now() * 1000), data: toAvcc(nals) }));
+        };
+      } catch (e) { fail(errText((e as Error).message)); }
+    })();
+    return () => { closed = true; clearInterval(ping); ws?.close(); try { dec?.close(); } catch { /* closed */ } };
+  }, [deviceId]);
+
+  return (
+    <>
+      {err && <p className="notice bad">{err}</p>}
+      <div className="live-wrap">
+        <canvas ref={canvas} className="screen-shot" aria-label={`Pantalla de ${name} en directo`} />
+        {live ? <span className="live-badge">● En directo</span> : !err && <div className="apps-loading live-wait"><span className="spinner" /> Conectando con el PC…</div>}
+      </div>
+    </>
+  );
+}

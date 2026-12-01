@@ -10,6 +10,7 @@ import {
 } from "./api";
 import type { Data } from "./data";
 import { Bar, Dot, Header, PcArt, Sheet, Spark, Toggle } from "./ui";
+import { LiveView, liveSupported } from "./Live";
 
 const OP_ICON = { SHUTDOWN: Power, RESTART: RotateCw, SLEEP: Moon } as const;
 
@@ -166,7 +167,7 @@ function DeviceDetailInner({ data, device, go, confirm, setConfirm, menu, setMen
         </button>
         <button className="card apps-entry" disabled={!on} onClick={() => setScreen(true)}>
           <MonitorPlay size={24} className="accent" />
-          <span className="grow"><strong>Ver pantalla</strong><small className="muted">Solo ver lo que hay en el PC, sin manejarlo</small></span>
+          <span className="grow"><strong>Ver pantalla</strong><small className="muted">En directo o captura, solo ver, sin manejarlo</small></span>
           <ChevronRight size={20} className="muted" />
         </button>
         <button className="card apps-entry" onClick={() => go(`/parental/${device.id}`)}>
@@ -205,6 +206,7 @@ function DeviceDetailInner({ data, device, go, confirm, setConfirm, menu, setMen
 function ScreenSheet({ device, onClose }: { device: Device; onClose: () => void }) {
   const [img, setImg] = useState<{ url: string; at: number } | null>(null);
   const [busy, setBusy] = useState(false), [auto, setAuto] = useState(false), [err, setErr] = useState("");
+  const [live, setLive] = useState(liveSupported); // live video when this phone can decode it, else screenshots
 
   async function take() {
     setBusy(true); setErr("");
@@ -219,13 +221,18 @@ function ScreenSheet({ device, onClose }: { device: Device; onClose: () => void 
     } catch (e) { setErr(errText((e as Error).message)); setAuto(false); }
     setBusy(false);
   }
-  useEffect(() => { take(); }, [device.id]);
+  useEffect(() => { if (!live) take(); }, [device.id, live]);
   // Every 10 s at most: each refresh is 2 API calls and the limit is 30 per minute.
-  useEffect(() => { if (!auto || busy) return; const t = setTimeout(take, 10_000); return () => clearTimeout(t); }, [auto, busy, img]);
+  useEffect(() => { if (live || !auto || busy) return; const t = setTimeout(take, 10_000); return () => clearTimeout(t); }, [auto, busy, img]);
   useEffect(() => () => { if (img) URL.revokeObjectURL(img.url); }, [img]);
 
   return (
     <Sheet title="Pantalla" onClose={onClose}>
+      {liveSupported && <div className="seg" role="tablist">
+        <button role="tab" aria-selected={live} className={live ? "on" : ""} onClick={() => setLive(true)}>En directo</button>
+        <button role="tab" aria-selected={!live} className={!live ? "on" : ""} onClick={() => setLive(false)}>Captura</button>
+      </div>}
+      {live ? <><p className="muted small">{device.name} · solo ver, no se puede manejar. Al cerrar, el PC deja de enviar vídeo.</p><LiveView deviceId={device.id} name={device.name} /></> : <>
       <div className="apps-head">
         <p className="muted small">{device.name}{img ? ` · ${new Date(img.at).toLocaleTimeString("es-ES")}` : ""} · solo ver, no se puede manejar.</p>
         <button className="icon-btn" aria-label="Actualizar captura" onClick={take} disabled={busy}><RotateCw size={18} /></button>
@@ -234,6 +241,7 @@ function ScreenSheet({ device, onClose }: { device: Device; onClose: () => void 
       {img ? <a href={img.url} target="_blank" rel="noreferrer"><img className="screen-shot" src={img.url} alt={`Pantalla de ${device.name}`} /></a>
         : !err && <div className="apps-loading"><span className="spinner" /> Capturando la pantalla…</div>}
       <label className="screen-auto"><span>Actualizar cada 10 s</span><Toggle on={auto} onChange={setAuto} label="Actualizar cada 10 segundos" /></label>
+      </>}
     </Sheet>
   );
 }

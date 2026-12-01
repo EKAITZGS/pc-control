@@ -14,6 +14,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
     static readonly HashSet<string> Operations = ["SHUTDOWN", "RESTART", "SLEEP", "GET_STATUS", "GET_METRICS", "GET_SYSTEM_INFO", "LIST_APPS", "CLOSE_APP", "SCREENSHOT", "LIST_SHORTCUTS", "LAUNCH_APP"];
 
     readonly SemaphoreSlim _send = new(1, 1);
+    LiveStream? _liveStream;
     readonly Queue<Guid> _seenOrder = new();
     readonly HashSet<Guid> _seen = [];
     AgentConfig _cfg = null!;
@@ -28,6 +29,14 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
         _cfg = cfg;
         using var key = Identity.LoadKey();
         _ = Task.Run(() => LockLoopAsync(stop), stop); // enforced even while offline
+        // Live screen frames go out on whatever connection is open; dropped while offline (the server stops it anyway).
+        _liveStream = new LiveStream(async frame =>
+        {
+            if (_live is not { State: WebSocketState.Open } ws) return;
+            await _send.WaitAsync(stop);
+            try { await ws.SendAsync(frame, WebSocketMessageType.Binary, true, stop); }
+            finally { _send.Release(); }
+        }, log);
 
         var backoff = 1;
         while (!stop.IsCancellationRequested)
@@ -127,6 +136,11 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
         try
         {
             var m = JsonNode.Parse(text)!.AsObject();
+            if ((string?)m["type"] == "LIVE")
+            {
+                _liveStream?.Handle(m["payload"]?["on"]?.GetValue<bool>() == true, m["payload"]?["restart"]?.GetValue<bool>() == true);
+                return;
+            }
             if ((string?)m["type"] == "POLICY") { Parental.Apply(m["payload"]); log.LogInformation("Policy: lock={Lock} ({Reason}) games={Games} web={Web}", Parental.Current.Lock, Parental.Current.Reason, Parental.Current.BlockGames, Parental.Current.WebMode); return; }
             if ((string?)m["type"] != "COMMAND_REQUEST" || (int?)m["protocol_version"] != 1) return;
             if (!Guid.TryParse((string?)m["device_id"], out var dev) || dev != _cfg.DeviceId) return;
@@ -203,6 +217,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
             try
             {
                 // Every 3 s while games or websites are blocked: close a game / unfiltered browser in the foreground and tell the phone.
+                _liveStream?.Tick();
                 if (_tick % 3 == 2 && await Parental.RestartOldFirefoxAsync() is { } ff) log.LogWarning("{What}", ff); // rare; Warning so it reaches the Event Log
                 if (++_tick % 3 == 0 && await Parental.CloseBlockedAsync() is { } closed)
                 {

@@ -93,6 +93,16 @@ async function route(req: Request, env: Env): Promise<Response> {
     });
   }
 
+  // Live screen viewer. Browsers can't send headers on a WebSocket, so the auth is a one-time 30 s ticket that
+  // POST /api/devices/:id/live gave to the owner (checked and consumed by the hub).
+  const live = pathname.match(/^\/api\/live\/([^/]+)$/);
+  if (live) {
+    if (req.headers.get("Upgrade") !== "websocket") return err(426, "WEBSOCKET_REQUIRED");
+    const t = new URL(req.url).searchParams.get("t") ?? "";
+    if (!isUuid(live[1]) || !/^[0-9a-f]{32}$/.test(t)) return err(401, "UNAUTHORIZED");
+    return hub(env, live[1]).fetch(`https://hub/live?t=${t}`, { headers: { Upgrade: "websocket" } });
+  }
+
   // Service worker → text of the newest notification for that phone. The id (sha256 of the push endpoint) is the
   // only key: it never leaves that phone and the endpoint is secret. Answers the oldest not-yet-shown one.
   if (pathname === "/api/push/next" && req.method === "GET") {
@@ -171,7 +181,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     return ((await res.json()) as unknown[]).length ? new Response(null, { status: 204 }) : err(404, "NOT_FOUND");
   }
 
-  const m = pathname.match(/^\/api\/devices\/([^/]+)(\/commands|\/metrics|\/screen|\/settings|\/usage)?$/);
+  const m = pathname.match(/^\/api\/devices\/([^/]+)(\/commands|\/metrics|\/screen|\/settings|\/usage|\/live)?$/);
   if (!m || !isUuid(m[1])) return err(404, "NOT_FOUND");
   const deviceId = m[1];
 
@@ -189,6 +199,10 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (m[2] === "/usage" && req.method === "GET") {
     if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
     return hub(env, deviceId).fetch(`https://hub/usage?days=${Number(new URL(req.url).searchParams.get("days")) || 7}`);
+  }
+  if (m[2] === "/live" && req.method === "POST") {
+    if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
+    return hub(env, deviceId).fetch("https://hub/live-ticket", { method: "POST" });
   }
   if (m[2] === "/screen" && req.method === "GET") {
     if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");

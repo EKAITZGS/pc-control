@@ -87,6 +87,8 @@ export class DeviceHub extends DurableObject<PushEnv> {
     if (path === "/command") return Response.json(await this.send(await req.json()));
     if (path === "/metrics") return Response.json(this.metrics(new URL(req.url).searchParams.get("range")));
     if (path === "/screen") return this.screen();
+    if (path === "/live-ticket") return this.liveTicket();
+    if (path === "/live") return this.acceptViewer(new URL(req.url).searchParams.get("t") ?? "");
     if (path === "/settings") { // the API saved new settings: cache them and tell the agent what to enforce now
       await this.ctx.storage.put("settings", await req.json());
       await this.pushPolicy();
@@ -115,10 +117,10 @@ export class DeviceHub extends DurableObject<PushEnv> {
     await this.ctx.storage.delete("offlineSince");
 
     await this.ctx.storage.put("deviceId", deviceId);
-    for (const old of this.ctx.getWebSockets()) old.close(4000, "REPLACED"); // never two live connections
+    for (const old of this.ctx.getWebSockets("agent")) old.close(4000, "REPLACED"); // never two live connections
 
     const [client, server] = Object.values(new WebSocketPair());
-    this.ctx.acceptWebSocket(server);
+    this.ctx.acceptWebSocket(server, ["agent"]);
     server.serializeAttachment({ deviceId });
     await this.setOnline(deviceId, true);
     return new Response(null, { status: 101, webSocket: client });
@@ -126,7 +128,7 @@ export class DeviceHub extends DurableObject<PushEnv> {
 
   private async send(cmd: { id: string; device_id: string; operation: Operation; expires_at: string; params?: CommandParams }) {
     await this.ctx.storage.put("deviceId", cmd.device_id);
-    const ws = this.ctx.getWebSockets()[0];
+    const ws = this.agent();
     const fail = async (error: string) => {
       await patch(this.env, `commands?id=eq.${cmd.id}&status=in.(PENDING,SENT)`,
         { status: "FAILED", error, finished_at: new Date().toISOString() });
@@ -152,6 +154,9 @@ export class DeviceHub extends DurableObject<PushEnv> {
   private inbox: Promise<void> = Promise.resolve();
 
   webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
+    if (this.ctx.getTags(ws).includes("viewer")) return this.onViewerMessage();
+    // Live video from the agent goes straight to the viewers, not through the ordered inbox.
+    if (typeof data !== "string") return this.relayVideo(data);
     const next = this.inbox.then(() => this.handleMessage(ws, data)).catch((e) => console.error("agent message", e));
     this.inbox = next;
     return next;
@@ -222,10 +227,14 @@ export class DeviceHub extends DurableObject<PushEnv> {
   }
 
   async webSocketClose(ws: WebSocket, code: number) {
-    const { deviceId } = ws.deserializeAttachment() as { deviceId: string };
     try { ws.close(code === 1005 ? 1000 : code, "closing"); } catch { /* already closed */ }
+    if (this.ctx.getTags(ws).includes("viewer")) { // last viewer gone: the PC stops capturing
+      if (this.ctx.getWebSockets("viewer").every((w) => w === ws)) this.tellAgentLive(false);
+      return;
+    }
+    const { deviceId } = ws.deserializeAttachment() as { deviceId: string };
     // A replaced socket closing must not mark the new connection offline.
-    if (this.ctx.getWebSockets().every((w) => w === ws)) {
+    if (this.ctx.getWebSockets("agent").every((w) => w === ws)) {
       await this.setOnline(deviceId, false);
       // "Turned off" only if it stays offline 3 minutes (not a network blip or an agent update).
       await this.ctx.storage.put("offlineSince", Date.now());
@@ -243,7 +252,7 @@ export class DeviceHub extends DurableObject<PushEnv> {
     const deviceId = await this.ctx.storage.get<string>("deviceId");
     if (!deviceId) return;
     const off = await this.ctx.storage.get<number>("offlineSince");
-    if (off && !this.ctx.getWebSockets().length) {
+    if (off && !this.ctx.getWebSockets("agent").length) {
       if (Date.now() - off >= 3 * 60_000 - 1000) {
         await this.ctx.storage.delete("offlineSince");
         const st = await this.settings(deviceId);
@@ -258,6 +267,51 @@ export class DeviceHub extends DurableObject<PushEnv> {
     const offAt = (await this.ctx.storage.get<number>("offlineSince")) ? (await this.ctx.storage.get<number>("offlineSince"))! + 3 * 60_000 : null;
     const at = [next ? Date.parse(next.expires_at) + 1000 : null, offAt].filter((x): x is number => x !== null);
     if (at.length) await this.ctx.storage.setAlarm(Math.min(...at));
+  }
+
+  // ---------- live screen ----------
+
+  private agent(): WebSocket | undefined { return this.ctx.getWebSockets("agent")[0]; }
+
+  /** One-time ticket (30 s) for the owner's browser to open the viewer WebSocket. */
+  private async liveTicket() {
+    if (!this.agent()) return Response.json({ error: "DEVICE_OFFLINE" }, { status: 409 });
+    const t = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
+    for (const [k, exp] of await this.ctx.storage.list<number>({ prefix: "ticket:" })) if (exp < Date.now()) await this.ctx.storage.delete(k);
+    await this.ctx.storage.put(`ticket:${t}`, Date.now() + 30_000);
+    return Response.json({ ticket: t });
+  }
+
+  private async acceptViewer(t: string) {
+    const exp = await this.ctx.storage.get<number>(`ticket:${t}`);
+    await this.ctx.storage.delete(`ticket:${t}`); // one use only
+    if (!exp || exp < Date.now()) return new Response("bad ticket", { status: 401 });
+    if (!this.agent()) return new Response("offline", { status: 409 });
+    if (this.ctx.getWebSockets("viewer").length >= 3) return new Response("too many viewers", { status: 429 });
+    const [client, server] = Object.values(new WebSocketPair());
+    this.ctx.acceptWebSocket(server, ["viewer"]);
+    this.tellAgentLive(true, true); // (re)start so the new viewer gets a keyframe right away
+    return new Response(null, { status: 101, webSocket: client });
+  }
+
+  private lastKeepAlive = 0;
+  /** Viewers ping every 20 s; the agent stops on its own if it hears nothing for a minute. */
+  private onViewerMessage() {
+    if (Date.now() - this.lastKeepAlive > 15_000) this.tellAgentLive(true);
+  }
+
+  private tellAgentLive(on: boolean, restart = false) {
+    this.lastKeepAlive = Date.now();
+    try {
+      this.agent()?.send(JSON.stringify({ type: "LIVE", protocol_version: 1, timestamp: new Date().toISOString(), payload: { on, restart } }));
+    } catch { /* agent just went away */ }
+  }
+
+  /** Agent binary frame = [flags (1 = keyframe)][H.264 Annex B access unit]; passed on untouched. */
+  private relayVideo(data: ArrayBuffer) {
+    const viewers = this.ctx.getWebSockets("viewer");
+    if (!viewers.length) { if (Date.now() - this.lastKeepAlive > 5_000) this.tellAgentLive(false); return; } // nobody watching
+    for (const v of viewers) try { v.send(data); } catch { /* closing */ }
   }
 
   // ---------- parental control ----------
@@ -281,7 +335,7 @@ export class DeviceHub extends DurableObject<PushEnv> {
   private async pushPolicy() {
     const deviceId = await this.ctx.storage.get<string>("deviceId");
     const st = deviceId ? await this.settings(deviceId) : null;
-    const ws = this.ctx.getWebSockets()[0];
+    const ws = this.agent();
     if (!st || !ws) return;
     const { day, minute } = localParts(st.timezone);
     const policy = computePolicy(st, minute, this.gameMinutes(day));

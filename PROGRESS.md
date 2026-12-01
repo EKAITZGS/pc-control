@@ -112,3 +112,10 @@
 - «Horas de estudio» (`study_from/study_to`): el modo estudio se activa solo dentro del horario, cada día.
 - Arreglado: `Empty` se declaraba después de `current = Load()` en `Parental.cs` (un `policy.json` ilegible dejaba la política a null → "Object reference" en el bucle).
 - 32 unitarias API; E2E 46/46 en producción. PC real en 0.11.0. Sin confirmar en real: el reinicio de Firefox (el usuario quitó el modo estudio antes de comprobarlo).
+
+### 2026-12-02 — Pantalla en directo (agente 0.12.0)
+- Vídeo H.264 real con el codificador de Windows (Media Foundation, `Microsoft H264 Encoder MFT`), sin ffmpeg ni descargas: 1280×720, 15 fps, ~1,5 Mbps, Constrained Baseline, keyframe cada 2 s. Captura GDI del monitor principal con el puntero. Helper `live` en la sesión del usuario → stdout → servicio → WebSocket binario del agente.
+- Servidor: `POST /api/devices/:id/live` (dueño) da un ticket de un solo uso (30 s); el móvil abre `wss://…/api/live/:id?t=…` (los WebSocket del navegador no llevan cabeceras). El Durable Object etiqueta los sockets (`agent` / `viewer`, máx. 3), reenvía los frames sin tocarlos y avisa al PC con `LIVE {on, restart}`; el PC para si se cierra el último visor o tras 60 s sin keep-alive.
+- Móvil: «Ver pantalla» abre en directo (WebCodecs; Annex B → AVCC + avcC) con pestaña «Captura» de reserva; si el móvil no tiene WebCodecs, solo captura.
+- Probado: grabación local de 45 frames en 3,5 s, ffmpeg la decodifica sin errores; las funciones reales de `Live.tsx` decodifican 45/45 en Chromium. E2E 52/52 en producción.
+- Sin probar: en el iPhone de verdad (Safari WebCodecs) y la latencia real por datos móviles.

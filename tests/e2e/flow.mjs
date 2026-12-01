@@ -191,6 +191,27 @@ try {
   const policy2 = inbox.map((t) => JSON.parse(t)).filter((m) => m.type === "POLICY").at(-1);
   check("unlocking sends POLICY lock=false", unlockRes.status === 200 && policy2?.payload?.lock === false, JSON.stringify(policy2));
 
+  // Live screen: ticket → viewer socket → PC told to start → binary frames relayed untouched → viewer leaves → PC told to stop
+  const openViewer = (t) => new Promise((resolve) => {
+    const v = new WebSocket(API.replace(/^http/, "ws") + `/api/live/${DEV}?t=${t}`);
+    v.binaryType = "arraybuffer"; v.onopen = () => resolve(v); v.onerror = () => resolve(null);
+  });
+  check("user B cannot get a live ticket for A's PC", (await api(B, `/api/devices/${DEV}/live`, { method: "POST" })).status === 404);
+  const tk = await json(await api(A, `/api/devices/${DEV}/live`, { method: "POST" }));
+  const viewer = await openViewer(tk?.ticket);
+  await sleep(800);
+  const lv = () => inbox.map((t) => JSON.parse(t)).filter((m) => m.type === "LIVE").at(-1);
+  check("opening the live view tells the PC to start (restart → keyframe)", !!viewer && lv()?.payload?.on === true && lv()?.payload?.restart === true, JSON.stringify(lv()));
+  const got = new Promise((resolve) => { if (!viewer) return resolve(null); viewer.onmessage = (e) => resolve(new Uint8Array(e.data)); setTimeout(() => resolve(null), 5000); });
+  ws.send(new Uint8Array([1, 0, 0, 0, 1, 0x67, 0x42]));
+  const frame = await got;
+  check("video frames from the PC reach the viewer untouched", frame?.length === 7 && frame[0] === 1 && frame[5] === 0x67, String(frame));
+  check("a live ticket works only once", !(await openViewer(tk?.ticket)));
+  check("a made-up live ticket is rejected", !(await openViewer("0".repeat(32))));
+  viewer?.close();
+  await sleep(1500);
+  check("closing the live view tells the PC to stop", lv()?.payload?.on === false, JSON.stringify(lv()));
+
   // Isolation: user B
   const bCmd = await api(B, `/api/devices/${DEV}/commands`, { method: "POST", body: JSON.stringify({ operation: "GET_STATUS" }) });
   check("user B cannot send commands to A's device", bCmd.status === 404);
