@@ -530,7 +530,6 @@ export function AddDevice({ data, go }: { data: Data; go: (p: string) => void })
     try { setCode(await api("/api/pairing-codes", { method: "POST" })); } catch (e) { setErr(errText((e as Error).message)); }
   }
   const pretty = code ? `${code.code.slice(0, 4)}-${code.code.slice(4)}` : "";
-  const cmd = `.\\PCControl.Agent.exe install\n.\\PCControl.Agent.exe pair ${pretty} --api ${location.origin}`;
   const paired = code && data.devices.length > initial;
 
   return (
@@ -541,7 +540,7 @@ export function AddDevice({ data, go }: { data: Data; go: (p: string) => void })
           <p className="muted">Descarga PC Control Agent en el ordenador con Windows 11.</p>
           <a className="btn small" href={AGENT_DOWNLOAD} target="_blank" rel="noreferrer"><Download size={16} /> Descargar agente</a></div></div>
         <div className="step"><span className="step-n">2</span><div><strong>Introduce el código de vinculación</strong>
-          <p className="muted">Abre una terminal <b>como administrador</b> en la carpeta de descarga y ejecuta:</p></div></div>
+          <p className="muted">Haz <b>doble clic</b> en el archivo descargado, acepta el permiso de administrador y escribe este código cuando te lo pida.</p></div></div>
 
         {paired ? (
           <div className="paired"><Check size={32} className="accent" /><p>Ordenador vinculado</p><button className="btn primary" onClick={() => go("/devices")}>Ver mis ordenadores</button></div>
@@ -555,11 +554,10 @@ export function AddDevice({ data, go }: { data: Data; go: (p: string) => void })
           <>
             <div className="code-box">
               <span>{pretty}</span>
-              <button className="icon-btn" aria-label="Copiar comandos" onClick={() => { navigator.clipboard.writeText(cmd); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>
+              <button className="icon-btn" aria-label="Copiar código" onClick={() => { navigator.clipboard.writeText(pretty); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>
                 {copied ? <Check size={20} className="accent" /> : <Copy size={20} />}
               </button>
             </div>
-            <pre>{cmd}</pre>
             <p className="muted small center-text"><Clock size={14} /> Válido durante {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")} · esperando al ordenador…</p>
           </>
         )}

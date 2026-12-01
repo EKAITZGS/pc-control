@@ -50,6 +50,12 @@
 3. Iconos PNG para iOS (hoy solo SVG: Android/escritorio instalan bien; iOS usa una captura).
 4. Fase 5-8: histórico de métricas, temperatura (LibreHardwareMonitor), automatizaciones, Wake-on-LAN con gateway, MFA obligatorio para apagar, actualizaciones firmadas del agente, entornos staging/producción.
 
+### 2026-12-01 — Agente 0.4.0 (instalación con doble clic)
+- Doble clic en el exe: pide administrador (UAC), instala o actualiza el servicio y pide solo el código. `--api` es opcional (por defecto, producción). La consola de depuración pasa a ser `run`.
+- La ruta del servicio se guarda entre comillas (también al actualizar).
+- Probado con API simulada y sin permisos reales. Sin probar: UAC, instalación real del servicio y actualización desde 0.3.0.
+- Publicar la release 0.4.0 **antes** de desplegar la web (los textos nuevos no valen para el exe 0.3.0).
+
 ### 2026-11-30 — Agente 0.3.0 (iconos, temperaturas, logo)
 - Hecho y probado en el PC real: el servicio (SYSTEM) informa la GPU a 48 °C con agente 0.3.0; la CPU sale `null` (Ryzen: LibreHardwareMonitor necesita el controlador PawnIO, no instalado). E2E en producción 28/28, unitarias 29/29.
 - iCUE no expone sus sensores a programas externos (su SDK es de luces/dispositivos): no se leen las temperaturas de Corsair.

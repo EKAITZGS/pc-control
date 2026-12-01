@@ -18,12 +18,10 @@ apps/web/            (fase 4) PWA
 
 1. Abre https://pc-control-api.ekaitzmartinezm.workers.dev en el móvil, crea tu cuenta y confirma el correo. En el navegador: *Añadir a pantalla de inicio*.
 2. Descarga `PCControl.Agent.exe` (GitHub → Releases) en el PC con Windows 11.
-3. En la app: **Añadir** → **Generar código**, y en una terminal **como administrador**, en la carpeta del exe:
-   ```powershell
-   .\PCControl.Agent.exe install
-   .\PCControl.Agent.exe pair ABCD-2345 --api https://pc-control-api.ekaitzmartinezm.workers.dev
-   ```
-4. El PC aparece en la app. Desinstalar: `& "C:\Program Files\PCControl\PCControl.Agent.exe" uninstall`.
+3. En la app: **Añadir** → **Generar código**. En el PC, **doble clic** en el exe, acepta el permiso de administrador y escribe el código. Se instala como servicio; para actualizar, doble clic en el exe nuevo.
+4. El PC aparece en la app. Desinstalar (terminal de administrador): `& "C:\Program Files\PCControl\PCControl.Agent.exe" uninstall`.
+
+Para usar otra API (desarrollo): `.\PCControl.Agent.exe setup --api http://localhost:8787`.
 
 El exe no está firmado (no hay certificado de firma de código): Windows SmartScreen mostrará un aviso.
 

@@ -21,7 +21,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
         var cfg = Identity.LoadConfig();
-        if (cfg is null) { log.LogError("Not paired. Run: PCControl.Agent.exe pair <CODE>"); return; }
+        if (cfg is null) { log.LogError("Not paired. Double-click PCControl.Agent.exe and enter a pairing code."); return; }
         _cfg = cfg;
         using var key = Identity.LoadKey();
 
