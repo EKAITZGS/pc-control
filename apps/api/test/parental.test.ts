@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { computePolicy, inWindow, localParts, parseSettingsPatch, type Settings } from "../src/parental";
+import { computePolicy, inWindow, localParts, parseSettingsPatch, STUDY_BLOCK, type Settings } from "../src/parental";
 
 const base: Settings = {
   device_id: "d", user_id: "u", timezone: "Europe/Madrid", locked: false, tracking: true, notify_game_start: false,
   notify_game_minutes: null, daily_game_limit: null, allowed_from: null, allowed_to: null, notify_night: false,
   night_from: "23:00", night_to: "07:00", notify_unlock_attempt: true, games_extra: [], games_ignored: [],
   games_blocked: false, games_from: null, games_to: null, notify_power_on: false, notify_power_off: false,
-  web_mode: null, web_block: [], web_allow: [],
+  web_mode: null, web_block: [], web_allow: [], study_from: null, study_to: null,
 };
 
 describe("parseSettingsPatch", () => {
@@ -68,9 +68,24 @@ describe("computePolicy", () => {
       .toEqual({ patch: { games_from: "17:00", games_to: "20:00", notify_power_on: true } });
     expect(parseSettingsPatch({ games_from: "17:00" })).toEqual({ error: "INVALID_TIME" });
   });
-  it("passes the website mode and lists to the PC", () =>
-    expect(computePolicy({ ...base, web_mode: "STUDY", web_block: ["twitch.tv"], web_allow: ["docs.google.com"] }, 600, 0))
-      .toMatchObject({ web_mode: "STUDY", web_block: ["twitch.tv"], web_allow: ["docs.google.com"] }));
+  it("blocks the parent's list; study mode adds known game and entertainment sites, nothing else is blocked", () => {
+    expect(computePolicy({ ...base, web_mode: "BLOCK", web_block: ["ejemplo.com"] }, 600, 0)).toMatchObject({ web_mode: "BLOCK", web_block: ["ejemplo.com"], web_allow: [] });
+    const study = computePolicy({ ...base, web_mode: "STUDY", web_block: ["ejemplo.com", "roblox.com"] }, 600, 0);
+    expect(study.web_mode).toBe("BLOCK");
+    expect(study.web_block).toEqual(expect.arrayContaining(["ejemplo.com", "roblox.com", "youtube.com", "kick.com", "poki.com"]));
+    expect(new Set(study.web_block).size).toBe(study.web_block.length);
+    expect(study.web_block).not.toContain("google.com");
+    expect(computePolicy(base, 600, 0)).toMatchObject({ web_mode: null });
+  });
+  it("study hours turn study mode on only inside the window", () => {
+    const s = { ...base, study_from: "16:00", study_to: "19:00" };
+    expect(computePolicy(s, 17 * 60, 0).web_block).toContain("roblox.com");
+    expect(computePolicy(s, 17 * 60, 0).web_mode).toBe("BLOCK");
+    expect(computePolicy(s, 20 * 60, 0)).toMatchObject({ web_mode: null });
+    expect(parseSettingsPatch({ study_from: "16:00" })).toEqual({ error: "INVALID_TIME" });
+    expect(parseSettingsPatch({ study_from: "16:00", study_to: "19:00" })).toEqual({ patch: { study_from: "16:00", study_to: "19:00" } });
+  });
+  it("study list entries are valid domains", () => expect(parseSettingsPatch({ web_block: STUDY_BLOCK })).toHaveProperty("patch"));
 });
 
 describe("websites", () => {

@@ -203,6 +203,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
             try
             {
                 // Every 3 s while games or websites are blocked: close a game / unfiltered browser in the foreground and tell the phone.
+                if (_tick % 3 == 2 && await Parental.RestartOldFirefoxAsync() is { } ff) log.LogWarning("{What}", ff); // rare; Warning so it reaches the Event Log
                 if (++_tick % 3 == 0 && await Parental.CloseBlockedAsync() is { } closed)
                 {
                     log.LogInformation("Closed {Kind}: {App}", closed.Kind, closed.App);

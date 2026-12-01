@@ -8,7 +8,7 @@ export type Settings = {
   allowed_from: string | null; allowed_to: string | null; notify_night: boolean; night_from: string; night_to: string;
   notify_unlock_attempt: boolean; games_extra: string[]; games_ignored: string[];
   games_blocked: boolean; games_from: string | null; games_to: string | null; notify_power_on: boolean; notify_power_off: boolean;
-  web_mode: "BLOCK" | "STUDY" | null; web_block: string[]; web_allow: string[];
+  web_mode: "BLOCK" | "STUDY" | null; web_block: string[]; web_allow: string[]; study_from: string | null; study_to: string | null;
   devices?: { name: string } | null;
 };
 
@@ -29,7 +29,7 @@ export function parseSettingsPatch(raw: unknown): { patch: Record<string, unknow
     else if ((MINUTES as readonly string[]).includes(k)) {
       if (v !== null && !(Number.isInteger(v) && (v as number) >= 15 && (v as number) <= 720)) return { error: "INVALID_MINUTES" };
       patch[k] = v;
-    } else if (["allowed_from", "allowed_to", "games_from", "games_to", "night_from", "night_to"].includes(k)) {
+    } else if (["allowed_from", "allowed_to", "games_from", "games_to", "study_from", "study_to", "night_from", "night_to"].includes(k)) {
       if (v === null && !k.startsWith("night")) patch[k] = null;
       else if (typeof v === "string" && TIME.test(v)) patch[k] = v.slice(0, 5);
       else return { error: "INVALID_TIME" };
@@ -43,7 +43,7 @@ export function parseSettingsPatch(raw: unknown): { patch: Record<string, unknow
       patch[k] = [...new Set(v)];
     } else return { error: "INVALID_REQUEST" };
   }
-  for (const w of ["allowed", "games"]) // time windows are set or cleared as a pair
+  for (const w of ["allowed", "games", "study"]) // time windows are set or cleared as a pair
     if ((`${w}_from` in patch) !== (`${w}_to` in patch) || (patch[`${w}_from`] === null) !== (patch[`${w}_to`] === null)) return { error: "INVALID_TIME" };
   if (!Object.keys(patch).length) return { error: "INVALID_REQUEST" };
   return { patch };
@@ -71,10 +71,29 @@ export function computePolicy(s: Settings, minute: number, gameMinutesToday: num
   const games_reason = s.games_blocked ? "MANUAL" : s.games_from && s.games_to && !inWindow(minute, s.games_from, s.games_to) ? "SCHEDULE"
     : s.tracking && s.daily_game_limit && gameMinutesToday >= s.daily_game_limit ? "LIMIT" : null;
   const reason = s.locked ? "MANUAL" : s.allowed_from && s.allowed_to && !inWindow(minute, s.allowed_from, s.allowed_to) ? "SCHEDULE" : null;
+  const study = s.web_mode === "STUDY" || (!!s.study_from && !!s.study_to && inWindow(minute, s.study_from, s.study_to));
   return { lock: reason !== null, reason, block_games: games_reason !== null, games_reason,
     tracking: s.tracking, games_extra: s.games_extra, games_ignored: s.games_ignored,
-    web_mode: s.web_mode ?? null, web_block: s.web_block ?? [], web_allow: s.web_allow ?? [] };
+    // Study mode (by hand or during study hours) = the parent's list plus well-known game and entertainment sites;
+    // everything else stays open.
+    web_mode: study || s.web_mode ? "BLOCK" : null, web_block: study ? [...new Set([...(s.web_block ?? []), ...STUDY_BLOCK])] : s.web_block ?? [],
+    web_allow: [] };
 }
+
+/** Well-known game and entertainment sites blocked in study mode (domains cover their subdomains). */
+export const STUDY_BLOCK = [
+  // video, streaming and social
+  "youtube.com", "youtu.be", "twitch.tv", "kick.com", "tiktok.com", "instagram.com", "facebook.com", "x.com", "twitter.com", "reddit.com",
+  "snapchat.com", "pinterest.com", "threads.net", "bsky.app", "discord.com", "discord.gg", "web.whatsapp.com", "web.telegram.org",
+  "netflix.com", "disneyplus.com", "primevideo.com", "max.com", "hbomax.com", "crunchyroll.com", "pluto.tv", "dailymotion.com",
+  "atresplayer.com", "mitele.es", "rtve.es", "9gag.com", "spotify.com", "soundcloud.com",
+  // games and game stores
+  "roblox.com", "minecraft.net", "fortnite.com", "epicgames.com", "steampowered.com", "steamcommunity.com", "ea.com", "xbox.com",
+  "playstation.com", "nintendo.com", "battle.net", "riotgames.com", "leagueoflegends.com", "playvalorant.com", "gog.com", "itch.io",
+  "poki.com", "poki.es", "friv.com", "miniclip.com", "crazygames.com", "y8.com", "coolmathgames.com", "kizi.com", "silvergames.com",
+  "kongregate.com", "armorgames.com", "newgrounds.com", "addictinggames.com", "agar.io", "slither.io", "krunker.io", "minijuegos.com",
+  "juegos.com", "juegosjuegos.com", "isladejuegos.com", "1001juegos.com", "juegosfriv2017.com", "gamedistribution.com", "now.gg",
+];
 
 // ---------- notifications ----------
 

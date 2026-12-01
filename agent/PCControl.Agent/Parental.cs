@@ -20,6 +20,7 @@ public static class Parental
 
     static readonly string PolicyFile = Path.Combine(Identity.Dir, "policy.json");
     static readonly Lock gate = new();
+    static readonly Policy Empty = new(false, null, false, [], []); // before `current`: static fields initialize in order
     static Policy current = Load();
 
     public static Policy Current { get { lock (gate) return current; } }
@@ -35,14 +36,45 @@ public static class Parental
         Policy prev;
         lock (gate) { prev = current; current = next; }
         try { File.WriteAllText(PolicyFile, JsonSerializer.Serialize(next)); } catch { /* still enforced in memory */ }
-        if (prev.WebKey != next.WebKey) WebFilter.Apply(next.WebMode, next.WebBlock ?? [], next.WebAllow ?? []);
+        if (prev.WebKey != next.WebKey)
+        {
+            WebFilter.Apply(next.WebMode, next.WebBlock ?? [], next.WebAllow ?? []);
+            webChangedAt = DateTime.Now; // Firefox only reads policies at start: restart the one already open
+        }
+    }
+
+    // Also on service start with a filter on: a Firefox opened before an agent update may predate the policies.
+    static DateTime webChangedAt = current.WebMode is null ? DateTime.MinValue : DateTime.Now;
+
+    /// <summary>Closes a Firefox opened before the last website change (like its X; killed after 8 s if it asks about
+    /// tabs). It restores the session on reopen, now with the new policies. Firefox started later is left alone.</summary>
+    /// Returns what it did (for the log), or null when there was nothing to do.
+    public static async Task<string?> RestartOldFirefoxAsync()
+    {
+        if (webChangedAt == DateTime.MinValue) return null;
+        var session = UserSession.ActiveSessionId;
+        var old = Process.GetProcessesByName("firefox").Where(p =>
+        {
+            try { return p.SessionId == session && p.StartTime < webChangedAt; } catch { return false; }
+        }).ToList();
+        if (old.Count == 0) { webChangedAt = DateTime.MinValue; return null; }
+        var log = new List<string>();
+        foreach (var p in old)
+            using (p)
+                try
+                {
+                    var r = await Apps.CloseAsync(p.Id, force: false); // child processes have no window: they exit with the main one
+                    if ((string?)r["reason"] == "STILL_RUNNING") r = await Apps.CloseAsync(p.Id, force: true);
+                    if ((string?)r["reason"] != "NO_WINDOW") log.Add($"{p.Id}:{r.ToJsonString()}");
+                }
+                catch (Exception ex) { log.Add($"{p.Id}:{ex.Message}"); }
+        return $"Firefox opened before the website change restarted ({old.Count} processes) {string.Join(' ', log)}";
     }
 
     static Policy Load()
     {
         try { return JsonSerializer.Deserialize<Policy>(File.ReadAllText(PolicyFile)) ?? Empty; } catch { return Empty; }
     }
-    static readonly Policy Empty = new(false, null, false, [], []);
 
     // ---------- service side ----------
 

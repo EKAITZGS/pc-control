@@ -9,7 +9,7 @@ type Settings = {
   notify_game_minutes: number | null; daily_game_limit: number | null; allowed_from: string | null; allowed_to: string | null;
   notify_night: boolean; night_from: string; night_to: string; notify_unlock_attempt: boolean; games_extra: string[]; games_ignored: string[];
   games_blocked: boolean; games_from: string | null; games_to: string | null; notify_power_on: boolean; notify_power_off: boolean;
-  web_mode: "BLOCK" | "STUDY" | null; web_block: string[]; web_allow: string[];
+  web_mode: "BLOCK" | "STUDY" | null; web_block: string[]; web_allow: string[]; study_from: string | null; study_to: string | null;
 };
 type UsageRow = { day: string; exe: string; app: string; game: number; minutes: number };
 type Note = { id: number; title: string; body: string; created_at: string };
@@ -28,7 +28,7 @@ export function Parental({ data, id }: { data: Data; id: string }) {
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [err, setErr] = useState(""), [busy, setBusy] = useState(false);
   const [win, setWin] = useState({ from: "08:00", to: "22:00" }), [night, setNight] = useState({ from: "23:00", to: "07:00" });
-  const [gwin, setGwin] = useState({ from: "17:00", to: "20:00" });
+  const [gwin, setGwin] = useState({ from: "17:00", to: "20:00" }), [swin, setSwin] = useState({ from: "16:00", to: "19:00" });
 
   useEffect(() => {
     supabase.from("device_settings").select("*").eq("device_id", id).single().then(({ data: row }) => {
@@ -36,6 +36,7 @@ export function Parental({ data, id }: { data: Data; id: string }) {
       setS(row as Settings);
       if (row.allowed_from) setWin({ from: t5(row.allowed_from), to: t5(row.allowed_to) });
       if (row.games_from) setGwin({ from: t5(row.games_from), to: t5(row.games_to) });
+      if (row.study_from) setSwin({ from: t5(row.study_from), to: t5(row.study_to) });
       setNight({ from: t5(row.night_from), to: t5(row.night_to) });
     });
     supabase.from("notifications").select("id,title,body,created_at").eq("device_id", id).order("created_at", { ascending: false }).limit(10)
@@ -172,13 +173,23 @@ export function Parental({ data, id }: { data: Data; id: string }) {
             ? { title: "¿Bloquear las webs de la lista?", text: `${s.web_block.join(", ") || "(lista vacía)"}. Saldrá «bloqueado por el administrador» en Chrome, Edge, Brave y Firefox (en Firefox, al volver a abrirlo). Cualquier otro navegador, también los que se instalen después, se cerrará al abrirlo.`, patch: { web_mode: "BLOCK" }, danger: true, ok: "Bloquear webs" }
             : { title: "¿Desbloquear las webs?", text: "Se podrán abrir otra vez.", patch: { web_mode: null } })} />
         </Row>
-        <SiteList sites={s.web_block} busy={busy} placeholder="p. ej. twitch.tv" onChange={(list, what) => ask({ title: what, text: "La lista de webs bloqueadas.", patch: { web_block: list } })} />
-        <Row icon={<BookOpen size={22} />} title="Modo estudio" sub={s.web_mode === "STUDY" ? "Solo se abren las webs de clase" : "Solo deja entrar a las webs de clase"}>
+        <SiteList sites={s.web_block} busy={busy} placeholder="p. ej. twitch.tv" onChange={(list, what) => ask({ title: what, text: "Tu lista de webs bloqueadas (también se bloquea en el modo estudio).", patch: { web_block: list } })} />
+        <Row icon={<BookOpen size={22} />} title="Modo estudio" sub={s.web_mode === "STUDY" ? "Bloqueados juegos, redes sociales, vídeos y streaming conocidos (y tu lista); lo demás se abre" : "Bloquea juegos y entretenimiento conocidos; lo demás se puede usar"}>
           <Toggle on={s.web_mode === "STUDY"} label="Modo estudio" onChange={(on) => ask(on
-            ? { title: "¿Activar el modo estudio?", text: `Solo se podrá entrar a: ${s.web_allow.join(", ") || "(ninguna)"}. Todo lo demás saldrá bloqueado (en Firefox, al volver a abrirlo). Cualquier otro navegador se cerrará al abrirlo.`, patch: { web_mode: "STUDY" }, danger: true, ok: "Activar" }
+            ? { title: "¿Activar el modo estudio?", text: "Se bloquean las webs de juegos (Roblox, Poki, Friv, Steam, Epic…), redes sociales (TikTok, Instagram, X, Discord…), vídeo y streaming (YouTube, Twitch, Kick, Netflix…) y las de tu lista. Lo demás (Drive, Word, Classroom, buscar…) se puede usar. En Firefox, al volver a abrirlo; cualquier otro navegador se cerrará.", patch: { web_mode: "STUDY" }, danger: true, ok: "Activar" }
             : { title: "¿Quitar el modo estudio?", text: "Se podrá entrar a cualquier web.", patch: { web_mode: null } })} />
         </Row>
-        <SiteList sites={s.web_allow} busy={busy} placeholder="p. ej. classroom.google.com" onChange={(list, what) => ask({ title: what, text: "La lista de webs de clase (modo estudio).", patch: { web_allow: list } })} />
+        <Row icon={<Clock size={22} />} title="Horas de estudio" sub={s.study_from ? `Modo estudio solo de ${t5(s.study_from)} a ${t5(s.study_to)}, todos los días` : "Sin horario: el modo estudio solo a mano"}>
+          <Toggle on={!!s.study_from} label="Horas de estudio" onChange={(on) => ask(on
+            ? { title: `¿Modo estudio de ${swin.from} a ${swin.to}?`, text: "Cada día, a esas horas, se activa solo el modo estudio y después se quita.", patch: { study_from: swin.from, study_to: swin.to } }
+            : { title: "¿Quitar las horas de estudio?", text: "El modo estudio ya no se activará solo.", patch: { study_from: null, study_to: null } })} />
+        </Row>
+        <div className="time-pair">
+          <label>Desde<input type="time" value={swin.from} onChange={(e) => setSwin({ ...swin, from: e.target.value })} /></label>
+          <label>Hasta<input type="time" value={swin.to} onChange={(e) => setSwin({ ...swin, to: e.target.value })} /></label>
+          {s.study_from && (swin.from !== t5(s.study_from) || swin.to !== t5(s.study_to)) &&
+            <button className="btn small primary" onClick={() => ask({ title: `¿Estudio de ${swin.from} a ${swin.to}?`, text: "A esas horas se activa solo el modo estudio.", patch: { study_from: swin.from, study_to: swin.to } })}>Guardar</button>}
+        </div>
       </div>
 
       {/* Alerts */}
@@ -217,7 +228,7 @@ export function Parental({ data, id }: { data: Data; id: string }) {
       <button className="btn danger-outline" disabled={busy} onClick={() => ask({ title: "¿Desactivar todo el control parental?", danger: true, ok: "Desactivar todo",
         text: "Se desbloquea el PC, los juegos y las webs, y se quitan límites, horarios, registro y avisos de este ordenador.",
         patch: { locked: false, tracking: false, daily_game_limit: null, allowed_from: null, allowed_to: null, notify_game_start: false, notify_game_minutes: null,
-          notify_night: false, games_blocked: false, games_from: null, games_to: null, notify_power_on: false, notify_power_off: false, web_mode: null } })}>
+          notify_night: false, games_blocked: false, games_from: null, games_to: null, notify_power_on: false, notify_power_off: false, web_mode: null, study_from: null, study_to: null } })}>
         Desactivar todo
       </button>
       <p className="muted small center-text">Para que no se pueda saltar, la cuenta de Windows del niño debe ser <b>estándar</b> (sin permisos de administrador).</p>

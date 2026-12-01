@@ -104,3 +104,11 @@
 - Navegador = registrado en Windows (HKLM/HKCU `Clients\StartMenuInternet`, se lee en cada comprobación, así que los que se instalen después también), nombre conocido (Opera, Vivaldi, LibreWolf, Waterfox, Tor no…), o carga el motor Chromium/Firefox (`chrome.dll`, `msedge.dll`, `xul.dll`: pilla los portables).
 - Probado en el PC real con el helper: Chrome, Edge y Firefox → `filtered`; Bloc de notas y la app Claude (Electron, como Discord/Spotify) → no es navegador. Sin probar con Opera u otro navegador de verdad (no hay ninguno instalado).
 - E2E 46/46 en producción.
+
+### 2026-12-01 — Modo estudio por lista negra, horas de estudio y Firefox (agente 0.11.0)
+- Prueba real: con el modo estudio activo, Kick seguía abierto en **Firefox** (Firefox solo lee políticas al arrancar). Chrome sí bloqueaba (kick.com sin respuesta, Docs abre) y las claves HKLM estaban bien.
+- Arreglo: tras un cambio de webs (o al arrancar el servicio con filtro activo), el agente cierra el Firefox abierto de antes (como su X; forzado a los 8 s si pregunta por las pestañas). Firefox restaura la sesión ya con las políticas. Deja una línea Warning en el visor de eventos.
+- Modo estudio ya no es lista blanca (rompía cosas de clase): bloquea la lista del padre + ~75 webs conocidas de juegos, redes, vídeo y streaming (`STUDY_BLOCK` en `apps/api/src/parental.ts`); lo demás abre. El servidor lo manda al agente como bloqueo normal. La columna `web_allow` queda sin uso.
+- «Horas de estudio» (`study_from/study_to`): el modo estudio se activa solo dentro del horario, cada día.
+- Arreglado: `Empty` se declaraba después de `current = Load()` en `Parental.cs` (un `policy.json` ilegible dejaba la política a null → "Object reference" en el bucle).
+- 32 unitarias API; E2E 46/46 en producción. PC real en 0.11.0. Sin confirmar en real: el reinicio de Firefox (el usuario quitó el modo estudio antes de comprobarlo).
