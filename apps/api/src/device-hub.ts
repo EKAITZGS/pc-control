@@ -112,6 +112,7 @@ export class DeviceHub extends DurableObject<PushEnv> {
       return new Response("replayed handshake", { status: 401 });
     sql.exec("INSERT INTO nonces (nonce, ts) VALUES (?, ?)", nonce, now);
     await this.ctx.storage.delete("policy"); // the new connection gets the policy on its first ACTIVITY
+    await this.ctx.storage.delete("offlineSince");
 
     await this.ctx.storage.put("deviceId", deviceId);
     for (const old of this.ctx.getWebSockets()) old.close(4000, "REPLACED"); // never two live connections
@@ -176,8 +177,29 @@ export class DeviceHub extends DurableObject<PushEnv> {
     if (msg.type === "ACTIVITY") return this.onActivity(deviceId, msg.payload);
     if (msg.type === "EVENT") {
       const st = await this.settings(deviceId);
-      if (st?.notify_unlock_attempt) await notify(this.env, st.user_id, deviceId, "Intento de desbloqueo", `Han intentado desbloquear ${st.devices?.name ?? "el PC"} mientras estaba bloqueado.`);
+      if (!st) return;
+      const name = st.devices?.name ?? "el PC";
+      if (msg.payload.kind === "UNLOCK_ATTEMPT" && st.notify_unlock_attempt)
+        await notify(this.env, st.user_id, deviceId, "Intento de desbloqueo", `Han intentado desbloquear ${name} mientras estaba bloqueado.`);
+      if (msg.payload.kind === "GAME_BLOCKED") {
+        const k = `blocked:${msg.payload.app}`, prev = (await this.ctx.storage.get<number>(k)) ?? 0;
+        if (Date.now() - prev > 10 * 60_000) { // the same game at most every 10 min
+          await this.ctx.storage.put(k, Date.now());
+          const r = await this.ctx.storage.get<string>("gamesReason");
+          const why = r === "LIMIT" ? "ya ha gastado el tiempo de juego de hoy" : r === "MANUAL" ? "los juegos están bloqueados" : "está fuera del horario de juegos";
+          await notify(this.env, st.user_id, deviceId, "Juego cerrado", `${name}: ha intentado jugar a ${msg.payload.app ?? "un juego"}, pero ${why}.`);
+        }
+      }
       return;
+    }
+    // Power on: the first STATUS_UPDATE after boot carries a small uptime. Once per boot.
+    if (msg.type === "STATUS_UPDATE" && typeof msg.payload.uptime_seconds === "number" && msg.payload.uptime_seconds < 600) {
+      const boot = Math.round((Date.now() - msg.payload.uptime_seconds * 1000) / 120_000); // 2-min buckets: same boot, same value
+      if ((await this.ctx.storage.get("boot")) !== boot) {
+        await this.ctx.storage.put("boot", boot);
+        const st = await this.settings(deviceId);
+        if (st?.notify_power_on) await notify(this.env, st.user_id, deviceId, "PC encendido", `Se ha encendido ${st.devices?.name ?? "el PC"}.`);
+      }
     }
     // STATUS_UPDATE / METRICS_UPDATE: keep only the latest snapshot in Postgres.
     const p = msg.payload;
@@ -195,7 +217,13 @@ export class DeviceHub extends DurableObject<PushEnv> {
     const { deviceId } = ws.deserializeAttachment() as { deviceId: string };
     try { ws.close(code === 1005 ? 1000 : code, "closing"); } catch { /* already closed */ }
     // A replaced socket closing must not mark the new connection offline.
-    if (this.ctx.getWebSockets().every((w) => w === ws)) await this.setOnline(deviceId, false);
+    if (this.ctx.getWebSockets().every((w) => w === ws)) {
+      await this.setOnline(deviceId, false);
+      // "Turned off" only if it stays offline 3 minutes (not a network blip or an agent update).
+      await this.ctx.storage.put("offlineSince", Date.now());
+      const at = Date.now() + 3 * 60_000, cur = await this.ctx.storage.getAlarm();
+      if (cur === null || cur > at) await this.ctx.storage.setAlarm(at);
+    }
   }
 
   async webSocketError(ws: WebSocket) {
@@ -206,12 +234,22 @@ export class DeviceHub extends DurableObject<PushEnv> {
   async alarm() {
     const deviceId = await this.ctx.storage.get<string>("deviceId");
     if (!deviceId) return;
+    const off = await this.ctx.storage.get<number>("offlineSince");
+    if (off && !this.ctx.getWebSockets().length) {
+      if (Date.now() - off >= 3 * 60_000 - 1000) {
+        await this.ctx.storage.delete("offlineSince");
+        const st = await this.settings(deviceId);
+        if (st?.notify_power_off) await notify(this.env, st.user_id, deviceId, "PC apagado", `${st.devices?.name ?? "El PC"} se ha apagado o se ha quedado sin conexión.`);
+      } else await this.ctx.storage.setAlarm(off + 3 * 60_000);
+    }
     const now = new Date().toISOString();
     await patch(this.env, `commands?device_id=eq.${deviceId}&${OPEN}&expires_at=lt.${now}`,
       { status: "EXPIRED", error: "TIMEOUT", finished_at: now });
     const res = await db(this.env, `commands?device_id=eq.${deviceId}&${OPEN}&select=expires_at&order=expires_at.asc&limit=1`);
     const next = res.ok ? ((await res.json()) as { expires_at: string }[])[0] : undefined;
-    if (next) await this.ctx.storage.setAlarm(Date.parse(next.expires_at) + 1000);
+    const offAt = (await this.ctx.storage.get<number>("offlineSince")) ? (await this.ctx.storage.get<number>("offlineSince"))! + 3 * 60_000 : null;
+    const at = [next ? Date.parse(next.expires_at) + 1000 : null, offAt].filter((x): x is number => x !== null);
+    if (at.length) await this.ctx.storage.setAlarm(Math.min(...at));
   }
 
   // ---------- parental control ----------
@@ -243,9 +281,10 @@ export class DeviceHub extends DurableObject<PushEnv> {
     if ((await this.ctx.storage.get("policy")) === json) return;
     ws.send(JSON.stringify({ type: "POLICY", protocol_version: 1, device_id: deviceId, timestamp: new Date().toISOString(), payload: policy }));
     await this.ctx.storage.put("policy", json);
-    // Automatic locks are worth a notification; manual ones were made by the parent.
-    if (policy.lock && policy.reason === "LIMIT")
-      await this.once(day, "limit", st, "Límite de juego alcanzado", `${st.devices?.name ?? "El PC"} se ha bloqueado: ha llegado a los ${st.daily_game_limit} min de juego de hoy.`);
+    await this.ctx.storage.put("gamesReason", policy.games_reason ?? "");
+    // Automatic limits are worth a notification; manual changes were made by the parent.
+    if (policy.games_reason === "LIMIT")
+      await this.once(day, "limit", st, "Tiempo de juego agotado", `${st.devices?.name ?? "El PC"} ha llegado a los ${st.daily_game_limit} min de juego de hoy: los juegos se cerrarán hasta mañana.`);
   }
 
   /** Notifies at most once per key and local day. */

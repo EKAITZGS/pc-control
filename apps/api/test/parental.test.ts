@@ -5,6 +5,7 @@ const base: Settings = {
   device_id: "d", user_id: "u", timezone: "Europe/Madrid", locked: false, tracking: true, notify_game_start: false,
   notify_game_minutes: null, daily_game_limit: null, allowed_from: null, allowed_to: null, notify_night: false,
   night_from: "23:00", night_to: "07:00", notify_unlock_attempt: true, games_extra: [], games_ignored: [],
+  games_blocked: false, games_from: null, games_to: null, notify_power_on: false, notify_power_off: false,
 };
 
 describe("parseSettingsPatch", () => {
@@ -49,9 +50,21 @@ describe("computePolicy", () => {
     expect(computePolicy(s, 16 * 60, 0)).toMatchObject({ lock: true, reason: "SCHEDULE" });
     expect(computePolicy(s, 18 * 60, 0)).toMatchObject({ lock: false, reason: null });
   });
-  it("locks at the daily game limit, only when tracking is on", () => {
-    expect(computePolicy({ ...base, daily_game_limit: 60 }, 600, 60)).toMatchObject({ lock: true, reason: "LIMIT" });
-    expect(computePolicy({ ...base, daily_game_limit: 60 }, 600, 59)).toMatchObject({ lock: false });
-    expect(computePolicy({ ...base, tracking: false, daily_game_limit: 60 }, 600, 90)).toMatchObject({ lock: false });
+  it("closes games (not the PC) at the daily game limit, only when tracking is on", () => {
+    expect(computePolicy({ ...base, daily_game_limit: 60 }, 600, 60)).toMatchObject({ lock: false, block_games: true, games_reason: "LIMIT" });
+    expect(computePolicy({ ...base, daily_game_limit: 60 }, 600, 59)).toMatchObject({ block_games: false });
+    expect(computePolicy({ ...base, tracking: false, daily_game_limit: 60 }, 600, 90)).toMatchObject({ block_games: false });
+  });
+  it("closes games outside game hours, PC stays usable", () => {
+    const s = { ...base, games_from: "17:00", games_to: "20:00" };
+    expect(computePolicy(s, 12 * 60, 0)).toMatchObject({ lock: false, block_games: true, games_reason: "SCHEDULE" });
+    expect(computePolicy(s, 18 * 60, 0)).toMatchObject({ block_games: false, games_reason: null });
+  });
+  it("blocks games by hand, PC stays usable", () =>
+    expect(computePolicy({ ...base, games_blocked: true }, 600, 0)).toMatchObject({ lock: false, block_games: true, games_reason: "MANUAL" }));
+  it("accepts the game window and power alerts", () => {
+    expect(parseSettingsPatch({ games_from: "17:00", games_to: "20:00", notify_power_on: true }))
+      .toEqual({ patch: { games_from: "17:00", games_to: "20:00", notify_power_on: true } });
+    expect(parseSettingsPatch({ games_from: "17:00" })).toEqual({ error: "INVALID_TIME" });
   });
 });

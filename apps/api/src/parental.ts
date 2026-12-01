@@ -7,6 +7,7 @@ export type Settings = {
   notify_game_start: boolean; notify_game_minutes: number | null; daily_game_limit: number | null;
   allowed_from: string | null; allowed_to: string | null; notify_night: boolean; night_from: string; night_to: string;
   notify_unlock_attempt: boolean; games_extra: string[]; games_ignored: string[];
+  games_blocked: boolean; games_from: string | null; games_to: string | null; notify_power_on: boolean; notify_power_off: boolean;
   devices?: { name: string } | null;
 };
 
@@ -14,7 +15,7 @@ export type Settings = {
 
 const TIME = /^([01]\d|2[0-3]):[0-5]\d(:00)?$/;
 const EXE = /^[\w .()+-]{1,116}\.exe$/i;
-const BOOLS = ["locked", "tracking", "notify_game_start", "notify_night", "notify_unlock_attempt"] as const;
+const BOOLS = ["locked", "tracking", "notify_game_start", "notify_night", "notify_unlock_attempt", "notify_power_on", "notify_power_off", "games_blocked"] as const;
 const MINUTES = ["notify_game_minutes", "daily_game_limit"] as const;
 
 /** Validates a partial update from the phone; returns the clean patch or an error code. Unknown keys are rejected. */
@@ -26,8 +27,8 @@ export function parseSettingsPatch(raw: unknown): { patch: Record<string, unknow
     else if ((MINUTES as readonly string[]).includes(k)) {
       if (v !== null && !(Number.isInteger(v) && (v as number) >= 15 && (v as number) <= 720)) return { error: "INVALID_MINUTES" };
       patch[k] = v;
-    } else if (["allowed_from", "allowed_to", "night_from", "night_to"].includes(k)) {
-      if (v === null && k.startsWith("allowed")) patch[k] = null;
+    } else if (["allowed_from", "allowed_to", "games_from", "games_to", "night_from", "night_to"].includes(k)) {
+      if (v === null && !k.startsWith("night")) patch[k] = null;
       else if (typeof v === "string" && TIME.test(v)) patch[k] = v.slice(0, 5);
       else return { error: "INVALID_TIME" };
     } else if (k === "timezone") { if (!isTimeZone(v)) return { error: "INVALID_TIMEZONE" }; patch[k] = v; }
@@ -36,8 +37,8 @@ export function parseSettingsPatch(raw: unknown): { patch: Record<string, unknow
       patch[k] = [...new Set(v.map((x: string) => x.toLowerCase()))];
     } else return { error: "INVALID_REQUEST" };
   }
-  if (("allowed_from" in patch) !== ("allowed_to" in patch) || (patch.allowed_from === null) !== (patch.allowed_to === null))
-    return { error: "INVALID_TIME" }; // the allowed window is set or cleared as a pair
+  for (const w of ["allowed", "games"]) // time windows are set or cleared as a pair
+    if ((`${w}_from` in patch) !== (`${w}_to` in patch) || (patch[`${w}_from`] === null) !== (patch[`${w}_to`] === null)) return { error: "INVALID_TIME" };
   if (!Object.keys(patch).length) return { error: "INVALID_REQUEST" };
   return { patch };
 }
@@ -58,13 +59,14 @@ export function inWindow(m: number, from: string, to: string) {
   return a === b ? true : a < b ? m >= a && m < b : m >= a || m < b;
 }
 
-/** What the PC must enforce right now. Manual lock wins, then the allowed hours, then the daily game limit. */
+/** What the PC must enforce right now. The whole PC locks only by hand or outside the PC hours; outside game
+ *  hours or past the daily game limit only games are closed, so homework still works. */
 export function computePolicy(s: Settings, minute: number, gameMinutesToday: number): AgentPolicy {
-  const base = { tracking: s.tracking, games_extra: s.games_extra, games_ignored: s.games_ignored };
-  if (s.locked) return { ...base, lock: true, reason: "MANUAL" };
-  if (s.allowed_from && s.allowed_to && !inWindow(minute, s.allowed_from, s.allowed_to)) return { ...base, lock: true, reason: "SCHEDULE" };
-  if (s.tracking && s.daily_game_limit && gameMinutesToday >= s.daily_game_limit) return { ...base, lock: true, reason: "LIMIT" };
-  return { ...base, lock: false, reason: null };
+  const games_reason = s.games_blocked ? "MANUAL" : s.games_from && s.games_to && !inWindow(minute, s.games_from, s.games_to) ? "SCHEDULE"
+    : s.tracking && s.daily_game_limit && gameMinutesToday >= s.daily_game_limit ? "LIMIT" : null;
+  const reason = s.locked ? "MANUAL" : s.allowed_from && s.allowed_to && !inWindow(minute, s.allowed_from, s.allowed_to) ? "SCHEDULE" : null;
+  return { lock: reason !== null, reason, block_games: games_reason !== null, games_reason,
+    tracking: s.tracking, games_extra: s.games_extra, games_ignored: s.games_ignored };
 }
 
 // ---------- notifications ----------

@@ -19,6 +19,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
     AgentConfig _cfg = null!;
     volatile ClientWebSocket? _live;           // current connection, for events raised outside it
     DateTime _lastUnlockEvent = DateTime.MinValue;
+    int _tick;
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
@@ -91,6 +92,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
                 if (DateTime.UtcNow >= nextActivity)
                 {
                     var activity = Parental.Current.Tracking ? Parental.Activity() : new JsonObject { ["app"] = null, ["exe"] = null, ["game"] = false };
+                    activity.Remove("pid");
                     await SendAsync(ws, Envelope("ACTIVITY", null, activity), conn.Token);
                     nextActivity = DateTime.UtcNow + MetricsEvery;
                 }
@@ -198,6 +200,17 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
                 }
             }
             catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning("Lock loop: {Message}", ex.Message); }
+            try
+            {
+                // Every 3 s while games are blocked: close the game in the foreground and tell the phone.
+                if (++_tick % 3 == 0 && await Parental.CloseBlockedGameAsync() is { } game)
+                {
+                    log.LogInformation("Closed blocked game {Game}", game);
+                    if (_live is { State: WebSocketState.Open } ws2)
+                        await SendAsync(ws2, Envelope("EVENT", null, new JsonObject { ["kind"] = "GAME_BLOCKED", ["app"] = game.Length > 120 ? game[..120] : game }), stop);
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning("Game block: {Message}", ex.Message); }
             try { await Task.Delay(1000, stop); } catch (OperationCanceledException) { return; }
         }
     }

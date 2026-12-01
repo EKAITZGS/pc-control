@@ -59,6 +59,8 @@ describe("validateAgentMessage", () => {
     expect(act({ app: "Steam", exe: "steam.exe" })).toBe(false);
     expect(validateAgentMessage(msg({ type: "EVENT", command_id: null, payload: { kind: "UNLOCK_ATTEMPT" } }), DEV).ok).toBe(true);
     expect(validateAgentMessage(msg({ type: "EVENT", command_id: null, payload: { kind: "FORMAT" } }), DEV).ok).toBe(false);
+    expect(validateAgentMessage(msg({ type: "EVENT", command_id: null, payload: { kind: "GAME_BLOCKED", app: "Fortnite" } }), DEV).ok).toBe(true);
+    expect(validateAgentMessage(msg({ type: "EVENT", command_id: null, payload: { kind: "GAME_BLOCKED", app: 5 } }), DEV).ok).toBe(false);
   });
   it("whitelists operations", () => {
     expect(isOperation("SHUTDOWN")).toBe(true);

@@ -21,10 +21,12 @@ export const AGENT_MESSAGE_TYPES = [
   "ACTIVITY", "EVENT",
 ] as const;
 /** EVENT kinds an agent may report. */
-export const AGENT_EVENTS = ["UNLOCK_ATTEMPT"] as const;
+export const AGENT_EVENTS = ["UNLOCK_ATTEMPT", "GAME_BLOCKED"] as const;
 
 /** Server → agent: what the agent must enforce. Sent on connect and whenever it changes. */
-export type AgentPolicy = { lock: boolean; reason: "MANUAL" | "SCHEDULE" | "LIMIT" | null; tracking: boolean;
+export type AgentPolicy = { lock: boolean; reason: "MANUAL" | "SCHEDULE" | null; tracking: boolean;
+  /** Close games as soon as they are in the foreground (outside game hours or daily limit reached); the PC stays usable. */
+  block_games: boolean; games_reason: "MANUAL" | "SCHEDULE" | "LIMIT" | null;
   games_extra: string[]; games_ignored: string[] };
 export type AgentMessageType = (typeof AGENT_MESSAGE_TYPES)[number];
 
@@ -111,6 +113,7 @@ export function validateAgentMessage(raw: string, deviceId: string, now = Date.n
     if (!okStr(p.app ?? null) || !okStr(p.exe ?? null) || typeof p.game !== "boolean") return { ok: false, error: "BAD_PAYLOAD" };
   } else if (type === "EVENT") {
     if (!AGENT_EVENTS.includes(p.kind as (typeof AGENT_EVENTS)[number])) return { ok: false, error: "BAD_PAYLOAD" };
+    if (p.app != null && (typeof p.app !== "string" || p.app.length > 120)) return { ok: false, error: "BAD_PAYLOAD" };
   } else if (type.startsWith("COMMAND_")) {
     if (!isUuid(m.command_id)) return { ok: false, error: "BAD_COMMAND_ID" };
     if (type === "COMMAND_FAILED" && (typeof p.error !== "string" || p.error.length > 500))

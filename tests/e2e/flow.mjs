@@ -168,6 +168,14 @@ try {
   check("unlock attempt creates a notification", Array.isArray(notes) && notes.some((n) => n.title === "Intento de desbloqueo"), JSON.stringify(notes));
   check("user B cannot see A's notifications (RLS)", (await json(await rest(B, `notifications?device_id=eq.${DEV}`)))?.length === 0);
   check("push subscribe only accepts real push services", (await api(A, "/api/push/subscribe", { method: "POST", body: JSON.stringify({ endpoint: "https://evil.example.com/x" }) })).status === 400);
+  const gb = await api(A, `/api/devices/${DEV}/settings`, { method: "PATCH", body: JSON.stringify({ games_blocked: true }) });
+  await sleep(800);
+  const pg = inbox.map((t) => JSON.parse(t)).filter((m) => m.type === "POLICY").at(-1);
+  check("blocking games sends POLICY block_games=MANUAL", gb.status === 200 && pg?.payload?.block_games === true && pg.payload.games_reason === "MANUAL", JSON.stringify(pg));
+  ws.send(envelope(DEV, "EVENT", null, { kind: "GAME_BLOCKED", app: "Juego de prueba" }));
+  await sleep(1500);
+  const gn = await json(await rest(A, `notifications?device_id=eq.${DEV}&select=title,body`));
+  check("closed game creates a notification", Array.isArray(gn) && gn.some((n) => n.title === "Juego cerrado" && n.body.includes("Juego de prueba")), JSON.stringify(gn));
   const unlockRes = await api(A, `/api/devices/${DEV}/settings`, { method: "PATCH", body: JSON.stringify({ locked: false }) });
   await sleep(800);
   const policy2 = inbox.map((t) => JSON.parse(t)).filter((m) => m.type === "POLICY").at(-1);

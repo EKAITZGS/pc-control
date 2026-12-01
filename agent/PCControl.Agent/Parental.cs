@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Microsoft.Win32;
+
 
 namespace PCControl.Agent;
 
@@ -12,7 +12,7 @@ namespace PCControl.Agent;
 /// </summary>
 public static class Parental
 {
-    public sealed record Policy(bool Lock, string? Reason, bool Tracking, string[] GamesExtra, string[] GamesIgnored);
+    public sealed record Policy(bool Lock, string? Reason, bool Tracking, string[] GamesExtra, string[] GamesIgnored, bool BlockGames = false);
 
     static readonly string PolicyFile = Path.Combine(Identity.Dir, "policy.json");
     static readonly Lock gate = new();
@@ -26,7 +26,7 @@ public static class Parental
         if (p is null) return;
         string[] list(string k) => p[k] is JsonArray a ? [.. a.Select(x => ((string?)x ?? "").ToLowerInvariant()).Where(x => x.Length is > 0 and <= 120).Take(50)] : [];
         var next = new Policy(p["lock"]?.GetValue<bool>() == true, (string?)p["reason"], p["tracking"]?.GetValue<bool>() == true,
-            list("games_extra"), list("games_ignored"));
+            list("games_extra"), list("games_ignored"), p["block_games"]?.GetValue<bool>() == true);
         lock (gate) current = next;
         try { File.WriteAllText(PolicyFile, JsonSerializer.Serialize(next)); } catch { /* still enforced in memory */ }
     }
@@ -65,6 +65,19 @@ public static class Parental
         catch { return none; }
     }
 
+    /// <summary>When games are blocked: if a game is in the foreground, close it (like its X; killed if it ignores that).
+    /// Returns the game's name when it closed one.</summary>
+    public static async Task<string?> CloseBlockedGameAsync()
+    {
+        if (!Current.BlockGames) return null;
+        var a = Activity();
+        if (a["game"]?.GetValue<bool>() != true || a["pid"] is null) return null;
+        var pid = (int)a["pid"]!;
+        var r = await Apps.CloseAsync(pid, force: false);
+        if (r["closed"]?.GetValue<bool>() != true) r = await Apps.CloseAsync(pid, force: true);
+        return r["closed"]?.GetValue<bool>() == true ? (string?)a["app"] : null;
+    }
+
     // ---------- helper side (runs as the signed-in user) ----------
 
     public static void LockNow() => LockWorkStation();
@@ -86,21 +99,26 @@ public static class Parental
             ["app"] = name.Length > 120 ? name[..120] : name,
             ["exe"] = exe.Length > 120 ? exe[..120] : exe,
             ["game"] = IsGame(path),
+            ["pid"] = (int)pid,
         }.ToJsonString();
     }
 
     // Folders where the big stores install games.
     static readonly string[] GameFolders = [@"\steamapps\common\", @"\epic games\", @"\ea games\", @"\electronic arts\", @"\ubisoft game launcher\games\",
         @"\riot games\", @"\xboxgames\", @"\gog galaxy\games\", @"\battle.net\", @"\rockstar games\", @"\windowsapps\microsoft.minecraft"];
-    static readonly string[] Launchers = ["steam.exe", "steamwebhelper.exe", "epicgameslauncher.exe", "eadesktop.exe", "ubisoftconnect.exe", "riotclientservices.exe"];
+    // Never games, even full screen: launchers, browsers, players, office and tools (blocking games closes the game, so a
+    // false positive here would close the browser or a video).
+    static readonly string[] NotGames = ["steam.exe", "steamwebhelper.exe", "epicgameslauncher.exe", "eadesktop.exe", "ubisoftconnect.exe",
+        "riotclientservices.exe", "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "brave.exe", "vivaldi.exe", "vlc.exe",
+        "mpc-hc64.exe", "wmplayer.exe", "powerpnt.exe", "obs64.exe", "discord.exe", "spotify.exe", "applicationframehost.exe", "explorer.exe"];
 
-    /// <summary>Three signals: installed in a game store folder, Steam says a game is running, or a full-screen 3D app.</summary>
+    /// <summary>Two signals: installed in a game store folder, or a full-screen 3D app that is not a browser/player.
+    /// Anything else can be marked as a game by hand from the phone.</summary>
     static bool IsGame(string? path)
     {
         var p = (path ?? "").ToLowerInvariant();
-        if (Launchers.Contains(Path.GetFileName(p))) return false;
+        if (NotGames.Contains(Path.GetFileName(p))) return false;
         if (GameFolders.Any(p.Contains)) return true;
-        if (Registry.GetValue(@"HKEY_CURRENT_USER\Software\Valve\Steam", "RunningAppID", 0) is int appId && appId != 0) return true;
         return SHQueryUserNotificationState(out var state) == 0 && state == 3; // QUNS_RUNNING_D3D_FULL_SCREEN
     }
 

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Bell, Gamepad2, Lock, LockOpen, Moon, ShieldCheck } from "lucide-react";
+import { Ban, Bell, Clock, Gamepad2, Lock, LockOpen, Moon, Power, PowerOff, ShieldCheck } from "lucide-react";
 import { ago, api, errText, supabase, VAPID_PUBLIC_KEY } from "./api";
 import type { Data } from "./data";
 import { Header, Sheet, Toggle } from "./ui";
@@ -8,6 +8,7 @@ type Settings = {
   device_id: string; timezone: string; locked: boolean; tracking: boolean; notify_game_start: boolean;
   notify_game_minutes: number | null; daily_game_limit: number | null; allowed_from: string | null; allowed_to: string | null;
   notify_night: boolean; night_from: string; night_to: string; notify_unlock_attempt: boolean; games_extra: string[]; games_ignored: string[];
+  games_blocked: boolean; games_from: string | null; games_to: string | null; notify_power_on: boolean; notify_power_off: boolean;
 };
 type UsageRow = { day: string; exe: string; app: string; game: number; minutes: number };
 type Note = { id: number; title: string; body: string; created_at: string };
@@ -25,13 +26,15 @@ export function Parental({ data, id }: { data: Data; id: string }) {
   const [notes, setNotes] = useState<Note[]>([]);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [err, setErr] = useState(""), [busy, setBusy] = useState(false);
-  const [win, setWin] = useState({ from: "17:00", to: "21:00" }), [night, setNight] = useState({ from: "23:00", to: "07:00" });
+  const [win, setWin] = useState({ from: "08:00", to: "22:00" }), [night, setNight] = useState({ from: "23:00", to: "07:00" });
+  const [gwin, setGwin] = useState({ from: "17:00", to: "20:00" });
 
   useEffect(() => {
     supabase.from("device_settings").select("*").eq("device_id", id).single().then(({ data: row }) => {
       if (!row) return;
       setS(row as Settings);
       if (row.allowed_from) setWin({ from: t5(row.allowed_from), to: t5(row.allowed_to) });
+      if (row.games_from) setGwin({ from: t5(row.games_from), to: t5(row.games_to) });
       setNight({ from: t5(row.night_from), to: t5(row.night_to) });
     });
     supabase.from("notifications").select("id,title,body,created_at").eq("device_id", id).order("created_at", { ascending: false }).limit(10)
@@ -117,19 +120,40 @@ export function Parental({ data, id }: { data: Data; id: string }) {
         )}
 
       {/* Rules */}
-      <h2 className="section-title">Normas</h2>
+      <h2 className="section-title">Juegos</h2>
+      <div className="card settings-list">
+        <Row icon={<Ban size={22} />} title="Bloquear juegos" sub={s.games_blocked ? "Puede usar el PC, pero cualquier juego se cierra al abrirlo" : "Los juegos se pueden abrir"}>
+          <Toggle on={s.games_blocked} label="Bloquear juegos" onChange={(on) => ask(on
+            ? { title: "¿Bloquear los juegos?", text: "Podrá usar el PC para todo lo demás. Si abre un juego, se cerrará solo y te llegará un aviso.", patch: { games_blocked: true }, danger: true, ok: "Bloquear juegos" }
+            : { title: "¿Permitir los juegos?", text: "Se podrán abrir juegos otra vez (respetando el horario y el límite, si los hay).", patch: { games_blocked: false } })} />
+        </Row>
+        <Row icon={<Clock size={22} />} title="Horario de juegos" sub={s.games_from ? `Solo se puede jugar de ${t5(s.games_from)} a ${t5(s.games_to)}` : "Sin horario: puede jugar a cualquier hora"}>
+          <Toggle on={!!s.games_from} label="Horario de juegos" onChange={(on) => ask(on
+            ? { title: `¿Juegos solo de ${gwin.from} a ${gwin.to}?`, text: "Fuera de ese horario los juegos se cierran solos; el PC se puede seguir usando.", patch: { games_from: gwin.from, games_to: gwin.to } }
+            : { title: "¿Quitar el horario de juegos?", text: "Podrá jugar a cualquier hora (respetando el límite, si lo hay).", patch: { games_from: null, games_to: null } })} />
+        </Row>
+        <div className="time-pair">
+          <label>Desde<input type="time" value={gwin.from} onChange={(e) => setGwin({ ...gwin, from: e.target.value })} /></label>
+          <label>Hasta<input type="time" value={gwin.to} onChange={(e) => setGwin({ ...gwin, to: e.target.value })} /></label>
+          {s.games_from && (gwin.from !== t5(s.games_from) || gwin.to !== t5(s.games_to)) &&
+            <button className="btn small primary" onClick={() => ask({ title: `¿Juegos de ${gwin.from} a ${gwin.to}?`, text: "Fuera de ese horario los juegos se cierran solos.", patch: { games_from: gwin.from, games_to: gwin.to } })}>Guardar</button>}
+        </div>
+
+        <Row icon={<Gamepad2 size={22} />} title="Límite diario de juegos" sub={s.daily_game_limit ? `${hm(s.daily_game_limit)} al día; al llegar, los juegos se cierran hasta mañana` : s.tracking ? "Sin límite" : "Necesita «Registrar apps y juegos»"}>
+          <select aria-label="Límite diario de juegos" value={s.daily_game_limit ?? ""} disabled={!s.tracking || busy} onChange={(e) => {
+            const v = e.target.value ? Number(e.target.value) : null;
+            ask({ title: v ? `¿Límite de ${hm(v)} de juego al día?` : "¿Quitar el límite de juego?", text: v ? "Al llegar al límite los juegos se cerrarán hasta el día siguiente; el PC se puede seguir usando." : "Podrá jugar sin límite.", patch: { daily_game_limit: v } });
+          }}><option value="">Sin límite</option>{LIMITS.map((m) => <option key={m} value={m}>{hm(m)}</option>)}</select>
+        </Row>
+      </div>
+
+      <h2 className="section-title">Ordenador</h2>
       <div className="card settings-list">
         {s.tracking && <Row icon={<Gamepad2 size={22} />} title="Registrar apps y juegos" sub="Qué programa se usa cada minuto (solo el nombre).">
           <Toggle on label="Registrar apps y juegos" onChange={() => toggle("tracking", "Registrar apps y juegos", false)} /></Row>}
-        <Row icon={<Gamepad2 size={22} />} title="Límite diario de juegos" sub={s.daily_game_limit ? `${hm(s.daily_game_limit)} al día; al llegar, se bloquea hasta mañana` : s.tracking ? "Sin límite" : "Necesita «Registrar apps y juegos»"}>
-          <select aria-label="Límite diario de juegos" value={s.daily_game_limit ?? ""} disabled={!s.tracking || busy} onChange={(e) => {
-            const v = e.target.value ? Number(e.target.value) : null;
-            ask({ title: v ? `¿Límite de ${hm(v)} de juego al día?` : "¿Quitar el límite de juego?", text: v ? "Al llegar al límite el PC se bloquea hasta el día siguiente o hasta que lo cambies." : "Podrá jugar sin límite.", patch: { daily_game_limit: v } });
-          }}><option value="">Sin límite</option>{LIMITS.map((m) => <option key={m} value={m}>{hm(m)}</option>)}</select>
-        </Row>
-        <Row icon={<ShieldCheck size={22} />} title="Horario permitido" sub={s.allowed_from ? `Solo de ${t5(s.allowed_from)} a ${t5(s.allowed_to)}; fuera de ese horario se bloquea` : "Sin horario: se puede usar a cualquier hora"}>
-          <Toggle on={!!s.allowed_from} label="Horario permitido" onChange={(on) => ask(on
-            ? { title: `¿Permitir solo de ${win.from} a ${win.to}?`, text: "Fuera de ese horario el PC se bloqueará solo.", patch: { allowed_from: win.from, allowed_to: win.to } }
+        <Row icon={<ShieldCheck size={22} />} title="Horario del PC" sub={s.allowed_from ? `Solo de ${t5(s.allowed_from)} a ${t5(s.allowed_to)}; fuera de ese horario se bloquea entero` : "Sin horario: se puede usar a cualquier hora"}>
+          <Toggle on={!!s.allowed_from} label="Horario del PC" onChange={(on) => ask(on
+            ? { title: `¿Usar el PC solo de ${win.from} a ${win.to}?`, text: "Fuera de ese horario el PC entero se bloqueará solo (no solo los juegos).", patch: { allowed_from: win.from, allowed_to: win.to }, danger: true }
             : { title: "¿Quitar el horario?", text: "Se podrá usar a cualquier hora.", patch: { allowed_from: null, allowed_to: null } })} />
         </Row>
         <div className="time-pair">
@@ -150,7 +174,7 @@ export function Parental({ data, id }: { data: Data; id: string }) {
             const v = e.target.value ? Number(e.target.value) : null;
             ask({ title: v ? `¿Avisar al llevar ${hm(v)} jugando?` : "¿Quitar el aviso de tiempo?", text: "Una vez al día.", patch: { notify_game_minutes: v } });
           }}><option value="">No avisar</option>{LIMITS.map((m) => <option key={m} value={m}>{hm(m)}</option>)}</select></Row>
-        <Row icon={<Moon size={22} />} title="Uso de noche" sub={`Si se usa entre ${t5(s.night_from)} y ${t5(s.night_to)}`}>
+        <Row icon={<Moon size={22} />} title="Uso de noche" sub={`Aviso (no bloquea) si se usa entre ${t5(s.night_from)} y ${t5(s.night_to)}`}>
           <Toggle on={s.notify_night} label="Aviso de uso de noche" onChange={(on) => ask({ title: `${on ? "¿Activar" : "¿Desactivar"} el aviso de noche?`,
             text: `Entre ${night.from} y ${night.to}, una vez por noche.`, patch: on ? { notify_night: true, night_from: night.from, night_to: night.to } : { notify_night: false } })} /></Row>
         <div className="time-pair">
@@ -159,6 +183,10 @@ export function Parental({ data, id }: { data: Data; id: string }) {
           {(night.from !== t5(s.night_from) || night.to !== t5(s.night_to)) &&
             <button className="btn small primary" onClick={() => ask({ title: `¿Noche de ${night.from} a ${night.to}?`, text: "Para el aviso de uso de noche.", patch: { night_from: night.from, night_to: night.to } })}>Guardar</button>}
         </div>
+        <Row icon={<Power size={22} />} title="Se enciende el PC" sub="Cada vez que se encienda.">
+          <Toggle on={s.notify_power_on} label="Aviso al encender" onChange={(on) => toggle("notify_power_on", "Aviso al encender el PC", on)} /></Row>
+        <Row icon={<PowerOff size={22} />} title="Se apaga el PC" sub="Si se apaga o se queda sin conexión más de 3 minutos.">
+          <Toggle on={s.notify_power_off} label="Aviso al apagar" onChange={(on) => toggle("notify_power_off", "Aviso al apagar el PC", on)} /></Row>
         <Row icon={<Lock size={22} />} title="Intentos de desbloqueo" sub="Si entra con la contraseña mientras está bloqueado.">
           <Toggle on={s.notify_unlock_attempt} label="Aviso de intento de desbloqueo" onChange={(on) => toggle("notify_unlock_attempt", "Aviso de intento de desbloqueo", on)} /></Row>
         <PushSetup />
@@ -170,8 +198,9 @@ export function Parental({ data, id }: { data: Data; id: string }) {
       </>)}
 
       <button className="btn danger-outline" disabled={busy} onClick={() => ask({ title: "¿Desactivar todo el control parental?", danger: true, ok: "Desactivar todo",
-        text: "Se desbloquea el PC y se quitan límites, horario, registro y avisos de este ordenador.",
-        patch: { locked: false, tracking: false, daily_game_limit: null, allowed_from: null, allowed_to: null, notify_game_start: false, notify_game_minutes: null, notify_night: false } })}>
+        text: "Se desbloquea el PC y los juegos, y se quitan límites, horarios, registro y avisos de este ordenador.",
+        patch: { locked: false, tracking: false, daily_game_limit: null, allowed_from: null, allowed_to: null, notify_game_start: false, notify_game_minutes: null,
+          notify_night: false, games_blocked: false, games_from: null, games_to: null, notify_power_on: false, notify_power_off: false } })}>
         Desactivar todo
       </button>
       <p className="muted small center-text">Para que no se pueda saltar, la cuenta de Windows del niño debe ser <b>estándar</b> (sin permisos de administrador).</p>
