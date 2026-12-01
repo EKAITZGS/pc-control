@@ -98,3 +98,9 @@
 - Firefox lee las políticas al arrancar (se aplica al volver a abrirlo). Otros navegadores (Opera, portables) no se cubren.
 - Dominios validados en el servidor y en el agente (sin `*`, rutas ni esquemas). 33 unitarias API + 15 protocolo; E2E 45/45 en producción.
 - Sin probar en real: la instalación del 0.9.0 en el PC (UAC cancelado) y el bloqueo en Chrome/Edge/Firefox de verdad.
+
+### 2026-12-01 — Cualquier navegador (agente 0.10.0)
+- Con «Bloquear webs» o «Modo estudio» activo, cualquier navegador que no sea Chrome, Edge, Brave o Firefox (comprobado también por fabricante, así que renombrar el exe no sirve) se cierra al ponerse delante, cada 3 s, con aviso «Navegador cerrado».
+- Navegador = registrado en Windows (HKLM/HKCU `Clients\StartMenuInternet`, se lee en cada comprobación, así que los que se instalen después también), nombre conocido (Opera, Vivaldi, LibreWolf, Waterfox, Tor no…), o carga el motor Chromium/Firefox (`chrome.dll`, `msedge.dll`, `xul.dll`: pilla los portables).
+- Probado en el PC real con el helper: Chrome, Edge y Firefox → `filtered`; Bloc de notas y la app Claude (Electron, como Discord/Spotify) → no es navegador. Sin probar con Opera u otro navegador de verdad (no hay ninguno instalado).
+- E2E 46/46 en producción.

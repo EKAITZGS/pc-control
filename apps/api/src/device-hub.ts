@@ -190,6 +190,14 @@ export class DeviceHub extends DurableObject<PushEnv> {
           await notify(this.env, st.user_id, deviceId, "Juego cerrado", `${name}: ha intentado jugar a ${msg.payload.app ?? "un juego"}, pero ${why}.`);
         }
       }
+      if (msg.payload.kind === "BROWSER_BLOCKED") {
+        const k = `blocked:${msg.payload.app}`, prev = (await this.ctx.storage.get<number>(k)) ?? 0;
+        if (Date.now() - prev > 10 * 60_000) { // the same browser at most every 10 min
+          await this.ctx.storage.put(k, Date.now());
+          await notify(this.env, st.user_id, deviceId, "Navegador cerrado",
+            `${name}: ha abierto ${msg.payload.app ?? "otro navegador"}. Con el bloqueo de webs solo se pueden usar Chrome, Edge, Brave o Firefox.`);
+        }
+      }
       return;
     }
     // Power on: the first STATUS_UPDATE after boot carries a small uptime. Once per boot.

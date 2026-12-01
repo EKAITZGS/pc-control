@@ -72,17 +72,20 @@ public static class Parental
         catch { return none; }
     }
 
-    /// <summary>When games are blocked: if a game is in the foreground, close it (like its X; killed if it ignores that).
-    /// Returns the game's name when it closed one.</summary>
-    public static async Task<string?> CloseBlockedGameAsync()
+    /// <summary>Closes what is not allowed in the foreground (like its X; killed if it ignores that): a game while games are
+    /// blocked, or a browser that ignores the website policies while websites are filtered. Returns the event and app name.</summary>
+    public static async Task<(string Kind, string App)?> CloseBlockedAsync()
     {
-        if (!Current.BlockGames) return null;
+        var p = Current;
+        if (!p.BlockGames && p.WebMode is null) return null;
         var a = Activity();
-        if (a["game"]?.GetValue<bool>() != true || a["pid"] is null) return null;
+        var kind = p.BlockGames && a["game"]?.GetValue<bool>() == true ? "GAME_BLOCKED"
+            : p.WebMode is not null && (string?)a["browser"] == "other" ? "BROWSER_BLOCKED" : null;
+        if (kind is null || a["pid"] is null) return null;
         var pid = (int)a["pid"]!;
         var r = await Apps.CloseAsync(pid, force: false);
         if (r["closed"]?.GetValue<bool>() != true) r = await Apps.CloseAsync(pid, force: true);
-        return r["closed"]?.GetValue<bool>() == true ? (string?)a["app"] : null;
+        return r["closed"]?.GetValue<bool>() == true ? (kind, (string?)a["app"] ?? "") : null;
     }
 
     // ---------- helper side (runs as the signed-in user) ----------
@@ -106,8 +109,52 @@ public static class Parental
             ["app"] = name.Length > 120 ? name[..120] : name,
             ["exe"] = exe.Length > 120 ? exe[..120] : exe,
             ["game"] = IsGame(path),
+            ["browser"] = BrowserKind(proc, path),
             ["pid"] = (int)pid,
         }.ToJsonString();
+    }
+
+    // Browsers that obey the policies WebFilter writes. Checked by publisher too, so a renamed exe does not pass.
+    static readonly (string Exe, string Company)[] Filtered = [("chrome.exe", "Google"), ("msedge.exe", "Microsoft"), ("brave.exe", "Brave"), ("firefox.exe", "Mozilla")];
+    static readonly string[] KnownBrowsers = ["opera.exe", "vivaldi.exe", "waterfox.exe", "librewolf.exe", "floorp.exe", "zen.exe",
+        "palemoon.exe", "basilisk.exe", "seamonkey.exe", "thorium.exe", "chromium.exe", "iexplore.exe", "maxthon.exe", "slimjet.exe", "arc.exe", "duckduckgo.exe", "torch.exe", "srware iron.exe", "iron.exe"];
+
+    /// <summary>"filtered" for Chrome/Edge/Brave/Firefox, "other" for any other browser, null when it is not a browser.
+    /// Any browser = registered as a browser in Windows (also ones installed later), a known browser name, or an app that
+    /// runs the Chromium or Firefox engine (catches portable ones).</summary>
+    static string? BrowserKind(Process proc, string? path)
+    {
+        var exe = Path.GetFileName(path ?? "").ToLowerInvariant();
+        if (exe.Length == 0 || exe == "thunderbird.exe") return null;
+        var company = "";
+        try { company = FileVersionInfo.GetVersionInfo(path!).CompanyName ?? ""; } catch { /* unreadable: treated as unknown */ }
+        if (Filtered.Any(f => f.Exe == exe && company.Contains(f.Company, StringComparison.OrdinalIgnoreCase))) return "filtered";
+        if (KnownBrowsers.Contains(exe) || RegisteredBrowsers().Contains(path!.ToLowerInvariant())) return "other";
+        try
+        {
+            foreach (ProcessModule m in proc.Modules)
+                if (m.ModuleName.ToLowerInvariant() is "chrome.dll" or "msedge.dll" or "xul.dll") return "other";
+        }
+        catch { /* elevated process: can't look inside */ }
+        return null;
+    }
+
+    /// <summary>Exe paths of the browsers registered in Windows (Settings → Default apps), machine-wide and for this user.</summary>
+    static HashSet<string> RegisteredBrowsers()
+    {
+        var set = new HashSet<string>();
+        foreach (var root in new[] { Microsoft.Win32.Registry.LocalMachine, Microsoft.Win32.Registry.CurrentUser })
+        {
+            using var clients = root.OpenSubKey(@"SOFTWARE\Clients\StartMenuInternet");
+            foreach (var name in clients?.GetSubKeyNames() ?? [])
+            {
+                using var cmd = clients!.OpenSubKey(name + @"\shell\open\command");
+                var v = (cmd?.GetValue(null) as string ?? "").Trim();
+                var exePath = v.StartsWith('"') ? v[1..Math.Max(1, v.IndexOf('"', 1))] : v.Split(' ')[0];
+                if (exePath.Length > 0) set.Add(exePath.ToLowerInvariant());
+            }
+        }
+        return set;
     }
 
     // Folders where the big stores install games.

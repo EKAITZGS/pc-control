@@ -181,6 +181,10 @@ try {
   const pw = inbox.map((t) => JSON.parse(t)).filter((m) => m.type === "POLICY").at(-1);
   check("study mode sends POLICY web_mode=STUDY with the class sites", sm.status === 200 && pw?.payload?.web_mode === "STUDY"
     && pw.payload.web_allow.join() === "classroom.google.com,docs.google.com" && pw.payload.web_block.includes("twitch.tv"), JSON.stringify(pw));
+  ws.send(envelope(DEV, "EVENT", null, { kind: "BROWSER_BLOCKED", app: "Opera" }));
+  await sleep(1500);
+  const bn = await json(await rest(A, `notifications?device_id=eq.${DEV}&select=title,body`));
+  check("closed browser creates a notification", Array.isArray(bn) && bn.some((n) => n.title === "Navegador cerrado" && n.body.includes("Opera")), JSON.stringify(bn));
   check("websites that are not plain domains are rejected", (await api(A, `/api/devices/${DEV}/settings`, { method: "PATCH", body: JSON.stringify({ web_block: ["*"] }) })).status === 400);
   const unlockRes = await api(A, `/api/devices/${DEV}/settings`, { method: "PATCH", body: JSON.stringify({ locked: false }) });
   await sleep(800);

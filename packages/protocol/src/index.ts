@@ -21,7 +21,7 @@ export const AGENT_MESSAGE_TYPES = [
   "ACTIVITY", "EVENT",
 ] as const;
 /** EVENT kinds an agent may report. */
-export const AGENT_EVENTS = ["UNLOCK_ATTEMPT", "GAME_BLOCKED"] as const;
+export const AGENT_EVENTS = ["UNLOCK_ATTEMPT", "GAME_BLOCKED", "BROWSER_BLOCKED"] as const;
 
 /** Server → agent: what the agent must enforce. Sent on connect and whenever it changes. */
 export type AgentPolicy = { lock: boolean; reason: "MANUAL" | "SCHEDULE" | null; tracking: boolean;

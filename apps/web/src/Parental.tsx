@@ -167,15 +167,15 @@ export function Parental({ data, id }: { data: Data; id: string }) {
 
       <h2 className="section-title">Internet</h2>
       <div className="card settings-list">
-        <Row icon={<Globe size={22} />} title="Bloquear webs" sub={s.web_mode === "BLOCK" ? "Las webs de la lista no se abren en Chrome, Edge, Brave ni Firefox" : "Las webs de la lista se pueden abrir"}>
+        <Row icon={<Globe size={22} />} title="Bloquear webs" sub={s.web_mode === "BLOCK" ? "Las webs de la lista no se abren; cualquier otro navegador se cierra" : "Las webs de la lista se pueden abrir"}>
           <Toggle on={s.web_mode === "BLOCK"} label="Bloquear webs" onChange={(on) => ask(on
-            ? { title: "¿Bloquear las webs de la lista?", text: `${s.web_block.join(", ") || "(lista vacía)"}. Saldrá «bloqueado por el administrador». En Firefox, al volver a abrirlo.`, patch: { web_mode: "BLOCK" }, danger: true, ok: "Bloquear webs" }
+            ? { title: "¿Bloquear las webs de la lista?", text: `${s.web_block.join(", ") || "(lista vacía)"}. Saldrá «bloqueado por el administrador» en Chrome, Edge, Brave y Firefox (en Firefox, al volver a abrirlo). Cualquier otro navegador, también los que se instalen después, se cerrará al abrirlo.`, patch: { web_mode: "BLOCK" }, danger: true, ok: "Bloquear webs" }
             : { title: "¿Desbloquear las webs?", text: "Se podrán abrir otra vez.", patch: { web_mode: null } })} />
         </Row>
         <SiteList sites={s.web_block} busy={busy} placeholder="p. ej. twitch.tv" onChange={(list, what) => ask({ title: what, text: "La lista de webs bloqueadas.", patch: { web_block: list } })} />
         <Row icon={<BookOpen size={22} />} title="Modo estudio" sub={s.web_mode === "STUDY" ? "Solo se abren las webs de clase" : "Solo deja entrar a las webs de clase"}>
           <Toggle on={s.web_mode === "STUDY"} label="Modo estudio" onChange={(on) => ask(on
-            ? { title: "¿Activar el modo estudio?", text: `Solo se podrá entrar a: ${s.web_allow.join(", ") || "(ninguna)"}. Todo lo demás saldrá bloqueado. En Firefox, al volver a abrirlo.`, patch: { web_mode: "STUDY" }, danger: true, ok: "Activar" }
+            ? { title: "¿Activar el modo estudio?", text: `Solo se podrá entrar a: ${s.web_allow.join(", ") || "(ninguna)"}. Todo lo demás saldrá bloqueado (en Firefox, al volver a abrirlo). Cualquier otro navegador se cerrará al abrirlo.`, patch: { web_mode: "STUDY" }, danger: true, ok: "Activar" }
             : { title: "¿Quitar el modo estudio?", text: "Se podrá entrar a cualquier web.", patch: { web_mode: null } })} />
         </Row>
         <SiteList sites={s.web_allow} busy={busy} placeholder="p. ej. classroom.google.com" onChange={(list, what) => ask({ title: what, text: "La lista de webs de clase (modo estudio).", patch: { web_allow: list } })} />

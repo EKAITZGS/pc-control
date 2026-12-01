@@ -92,7 +92,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
                 if (DateTime.UtcNow >= nextActivity)
                 {
                     var activity = Parental.Current.Tracking ? Parental.Activity() : new JsonObject { ["app"] = null, ["exe"] = null, ["game"] = false };
-                    activity.Remove("pid");
+                    activity.Remove("pid"); activity.Remove("browser");
                     await SendAsync(ws, Envelope("ACTIVITY", null, activity), conn.Token);
                     nextActivity = DateTime.UtcNow + MetricsEvery;
                 }
@@ -202,15 +202,15 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
             catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning("Lock loop: {Message}", ex.Message); }
             try
             {
-                // Every 3 s while games are blocked: close the game in the foreground and tell the phone.
-                if (++_tick % 3 == 0 && await Parental.CloseBlockedGameAsync() is { } game)
+                // Every 3 s while games or websites are blocked: close a game / unfiltered browser in the foreground and tell the phone.
+                if (++_tick % 3 == 0 && await Parental.CloseBlockedAsync() is { } closed)
                 {
-                    log.LogInformation("Closed blocked game {Game}", game);
+                    log.LogInformation("Closed {Kind}: {App}", closed.Kind, closed.App);
                     if (_live is { State: WebSocketState.Open } ws2)
-                        await SendAsync(ws2, Envelope("EVENT", null, new JsonObject { ["kind"] = "GAME_BLOCKED", ["app"] = game.Length > 120 ? game[..120] : game }), stop);
+                        await SendAsync(ws2, Envelope("EVENT", null, new JsonObject { ["kind"] = closed.Kind, ["app"] = closed.App.Length > 120 ? closed.App[..120] : closed.App }), stop);
                 }
             }
-            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning("Game block: {Message}", ex.Message); }
+            catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning("Block: {Message}", ex.Message); }
             try { await Task.Delay(1000, stop); } catch (OperationCanceledException) { return; }
         }
     }
