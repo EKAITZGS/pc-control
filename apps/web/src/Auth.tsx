@@ -6,6 +6,18 @@ import { Header, Logo } from "./ui";
 type Mode = "welcome" | "in" | "up" | "reset";
 const desktop = () => typeof window !== "undefined" && window.matchMedia("(min-width: 960px)").matches;
 
+/** Google's "G" mark (their brand guidelines ask for the official colours on sign-in buttons). */
+function GoogleMark() {
+  return (
+    <svg width="18" height="18" viewBox="0 0 48 48" aria-hidden>
+      <path fill="#EA4335" d="M24 9.5c3.5 0 6.6 1.2 9.1 3.6l6.8-6.8C35.8 2.4 30.3 0 24 0 14.6 0 6.6 5.4 2.7 13.2l7.9 6.1C12.5 13.6 17.8 9.5 24 9.5z" />
+      <path fill="#4285F4" d="M46.5 24.5c0-1.6-.1-3.1-.4-4.5H24v9h12.7c-.6 3-2.3 5.5-4.8 7.2l7.7 6c4.5-4.2 6.9-10.3 6.9-17.7z" />
+      <path fill="#FBBC05" d="M10.6 28.7c-.5-1.4-.8-3-.8-4.7s.3-3.2.8-4.7l-7.9-6.1C1 16.6 0 20.2 0 24s1 7.4 2.7 10.8l7.9-6.1z" />
+      <path fill="#34A853" d="M24 48c6.5 0 11.9-2.1 15.9-5.8l-7.7-6c-2.1 1.4-4.9 2.3-8.2 2.3-6.2 0-11.5-4.2-13.4-9.8l-7.9 6.1C6.6 42.6 14.6 48 24 48z" />
+    </svg>
+  );
+}
+
 function Waves() {
   return (
     <div className="waves" aria-hidden>
@@ -89,6 +101,13 @@ function AuthForm({ mode, setMode }: { mode: Exclude<Mode, "welcome">; setMode: 
     if (mode === "reset") setMsg({ ok: true, text: "Si la cuenta existe, recibirás un correo para cambiar la contraseña." });
   }
 
+  // Google sign-in goes through Supabase and comes back here with a session. Same account rules as email accounts.
+  async function google() {
+    setBusy(true); setMsg(null);
+    const { error } = await supabase.auth.signInWithOAuth({ provider: "google", options: { redirectTo: location.origin } });
+    if (error) { setBusy(false); setMsg({ ok: false, text: error.message }); }
+  }
+
   const title = mode === "in" ? "Iniciar sesión" : mode === "up" ? "Crear cuenta" : "Recuperar contraseña";
   const sub = mode === "in" ? "Entra para ver y controlar tus equipos." : mode === "up" ? "Gratis. Después vinculas tus PCs con un código o un QR." : "Te enviaremos un enlace para elegir otra contraseña.";
   return (
@@ -115,6 +134,11 @@ function AuthForm({ mode, setMode }: { mode: Exclude<Mode, "welcome">; setMode: 
         )}
         <button className="btn primary" disabled={busy}>{busy ? "…" : mode === "in" ? "Entrar" : mode === "up" ? "Crear cuenta" : "Enviar correo"}</button>
         {msg && <p className={`notice ${msg.ok ? "ok" : "bad"}`} role="status">{msg.text}</p>}
+        {mode !== "reset" && <>
+          <div className="auth-or"><span>o</span></div>
+          <button type="button" className="btn" disabled={busy} onClick={google}><GoogleMark />Continuar con Google</button>
+          {mode === "up" && kind !== "personal" && <p className="muted small">Con Google la cuenta empieza como personal; luego pide ser {TERMS[kind].org.toLowerCase()} desde Perfil.</p>}
+        </>}
         <div className="auth-links">
           {mode === "in" && <button type="button" className="link" onClick={() => setMode("reset")}>¿Olvidaste la contraseña?</button>}
           {mode === "in" && <button type="button" className="link" onClick={() => setMode("up")}>Crear cuenta</button>}
