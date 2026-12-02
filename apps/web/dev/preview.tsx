@@ -1,8 +1,8 @@
-// Dev only: real screens rendered with sample data (see preview.html). ?s=dash | devices
+// Dev only: real screens rendered with sample data (see preview.html). ?s=dash | devices | detail
 import { createRoot } from "react-dom/client";
 import { Bell, House, LayoutDashboard, Monitor, User } from "lucide-react";
 import "../src/styles.css";
-import { Dashboard, Devices } from "../src/screens";
+import { Dashboard, DeviceDetail, Devices } from "../src/screens";
 import { Logo } from "../src/ui";
 import type { Data } from "../src/data";
 
@@ -31,7 +31,7 @@ createRoot(document.getElementById("root")!).render(
     <aside className="sidebar"><Logo size={20} />
       <nav><a className={s === "dash" ? "active" : ""} href="?s=dash"><LayoutDashboard size={20} />Dashboard</a>
         <a className={s === "devices" ? "active" : ""} href="?s=devices"><Monitor size={20} />Mis ordenadores</a></nav></aside>
-    <main className="content">{s === "devices" ? <Devices data={data} go={go} /> : <Dashboard data={data} name="Ekaitz" go={go} />}</main>
+    <main className="content">{s === "devices" ? <Devices data={data} go={go} /> : s === "detail" ? <DeviceDetail data={data} id="b" go={go} /> : <Dashboard data={data} name="Ekaitz" go={go} />}</main>
     <nav className="tabbar"><a className={s === "dash" ? "active" : ""} href="?s=dash"><House size={22} /><span>Inicio</span></a>
       <a href="#"><Bell size={22} /><span>Alertas</span></a><a className={s === "devices" ? "active" : ""} href="?s=devices"><Monitor size={22} /><span>Equipos</span></a>
       <a href="#"><User size={22} /><span>Perfil</span></a></nav>

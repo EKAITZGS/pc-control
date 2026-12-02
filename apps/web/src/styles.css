@@ -457,3 +457,22 @@ ul.card.apps-list { padding: 4px 16px; }
 .attention { border-color: color-mix(in srgb, var(--amber) 35%, var(--border)); }
 .card { box-shadow: var(--shadow); }
 .stats-4 .stat { flex-direction: column; align-items: flex-start; justify-content: space-between; min-height: 92px; }
+
+/* ---------- 2.0: device detail ---------- */
+.hero-card { display: flex; align-items: center; gap: 18px; padding: 18px; }
+.hero-card .pc-art.big { width: 132px; flex: none; }
+.hero-info { flex: 1; min-width: 0; display: grid; gap: 4px; }
+.hero-info .hero-status { display: flex; align-items: center; gap: 8px; font-weight: 600; margin: 0; }
+.warn-notice { display: flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--amber); background: color-mix(in srgb, var(--amber) 12%, transparent); }
+.primary-actions { display: grid; grid-template-columns: 1.4fr 1fr; gap: 10px; }
+.tool-list { padding: 4px 8px; }
+.tool-row { display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; padding: 12px 6px; border-top: 1px solid var(--border); min-height: 60px; }
+.tool-row:first-child { border-top: 0; }
+.tool-row:hover:not(:disabled) { background: var(--surface); border-radius: var(--radius-sm); }
+.tool-row:disabled { opacity: 0.45; }
+.tool-icon { width: 40px; height: 40px; display: grid; place-items: center; border-radius: 12px; background: var(--surface); flex: none; }
+.power-card { padding: 16px; }
+.power-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; margin-bottom: 8px; }
+.power-row .action { min-height: 76px; }
+@media (max-width: 420px) { .hero-card .pc-art.big { width: 96px; } }
+.hero-info, .hero-info .hero-status { text-align: left; justify-content: flex-start; }

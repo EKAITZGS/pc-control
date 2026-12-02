@@ -215,62 +215,72 @@ function DeviceDetailInner({ data, device, go, confirm, setConfirm, menu, setMen
   const [launch, setLaunch] = useState(false);
   const sleepOk = s?.system_info?.sleep_supported !== false;
 
-  const actions: { op: string; label: ReactNode; icon: ReactNode; danger?: boolean; disabled?: boolean; onClick: () => void }[] = [
-    { op: "SHUTDOWN", label: "Apagar", icon: <Power size={26} />, danger: true, disabled: !on, onClick: () => setConfirm("SHUTDOWN") },
-    { op: "RESTART", label: "Reiniciar", icon: <RotateCw size={26} />, disabled: !on, onClick: () => setConfirm("RESTART") },
-    { op: "SLEEP", label: "Suspender", icon: <Moon size={26} />, disabled: !on || !sleepOk, onClick: () => setConfirm("SLEEP") },
-    { op: "WOL", label: <>Encender<br /><small>(WoL)</small></>, icon: <Play size={26} />, disabled: true, onClick: () => {} },
-    { op: "GET_STATUS", label: "Estado", icon: <Info size={26} />, disabled: !on, onClick: () => run("GET_STATUS") },
-    { op: "MORE", label: "Más", icon: <Ellipsis size={26} />, onClick: () => setMenu(true) },
+  const room = data.groups.find((g) => g.id === device.group_id)?.name, warn = issues(s), up = uptime(s?.uptime_seconds);
+  const power = [
+    { op: "SHUTDOWN", label: "Apagar", icon: <Power size={22} />, danger: true, disabled: !on },
+    { op: "RESTART", label: "Reiniciar", icon: <RotateCw size={22} />, disabled: !on },
+    { op: "SLEEP", label: "Suspender", icon: <Moon size={22} />, disabled: !on || !sleepOk },
+  ];
+  const tools = [
+    { key: "apps", title: "Aplicaciones abiertas", sub: "Ver qué está abierto y cerrarlo", icon: <AppWindow size={22} />, disabled: !on, onClick: () => setApps(true) },
+    { key: "launch", title: "Abrir aplicación", sub: "Un programa de su menú Inicio", icon: <Rocket size={22} />, disabled: !on, onClick: () => setLaunch(true) },
+    { key: "parental", title: "Control parental", sub: "Bloqueo, juegos, webs y avisos", icon: <ShieldCheck size={22} />, disabled: false, onClick: () => go(`/parental/${device.id}`) },
   ];
 
   return (
     <>
-      <Header title={device.name} back right={<button className="icon-btn" aria-label="Opciones" onClick={() => setMenu(true)}><Ellipsis size={22} /></button>} />
+      <Header title={device.name} back sub={room ? `Aula ${room}` : undefined}
+        right={<button className="icon-btn" aria-label="Opciones" onClick={() => setMenu(true)}><Ellipsis size={22} /></button>} />
       <div className="detail-grid">
-        <div>
-          <div className="hero">
+        <div className="stack">
+          <div className="card hero-card">
             <PcArt online={on} big />
-            <p className="hero-status"><Dot on={on} /><span className={on ? "accent" : "muted"}>{on ? "Conectado" : `Desconectado · ${ago(s?.last_seen_at ?? null)}`}</span></p>
-            <p className="hero-os"><Dot on={on} /><span>{osShort(device, s)}</span></p>
+            <div className="hero-info">
+              <p className="hero-status"><Dot on={on} /><span className={on ? "accent" : "muted"}>{on ? "Conectado" : `Desconectado · visto ${ago(s?.last_seen_at ?? null)}`}</span></p>
+              <p className="muted small">{osShort(device, s)}{on && up ? ` · encendido ${up}` : ""}</p>
+              {s?.system_info?.cpu_model && <p className="muted small">{s.system_info.cpu_model}</p>}
+              {warn.length > 0 && <p className="notice warn-notice"><Thermometer size={16} /> {warn.join(" · ")}</p>}
+            </div>
           </div>
-          <div className="actions-grid">
-            {actions.map((a) => (
-              <button key={a.op} className={`action ${a.danger ? "danger" : ""}`} disabled={a.disabled || !!busy} onClick={a.onClick}
-                title={a.op === "WOL" ? "Encender a distancia llegará en una próxima versión (requiere Wake-on-LAN y un equipo puente en tu red)" : undefined}>
-                {busy === a.op ? <span className="spinner" /> : a.icon}<span>{a.label}</span>
+          <div className="primary-actions">
+            <button className="btn primary" disabled={!on} onClick={() => setScreen(true)}><MonitorPlay size={20} />Ver pantalla</button>
+            <button className="btn" onClick={() => go(`/monitor/${device.id}`)}><Cpu size={20} />Monitorizar</button>
+          </div>
+          <section className="card tool-list">
+            {tools.map((t) => (
+              <button key={t.key} className="tool-row" disabled={t.disabled} onClick={t.onClick}>
+                <span className="tool-icon accent">{t.icon}</span>
+                <span className="grow"><strong>{t.title}</strong><small className="muted">{t.sub}</small></span>
+                <ChevronRight size={18} className="muted" />
               </button>
             ))}
-          </div>
+          </section>
+          <section className="card power-card">
+            <h2>Energía</h2>
+            <div className="power-row">
+              {power.map((a) => (
+                <button key={a.op} className={`action ${a.danger ? "danger" : ""}`} disabled={a.disabled || !!busy} onClick={() => setConfirm(a.op)}>
+                  {busy === a.op ? <span className="spinner" /> : a.icon}<span>{a.label}</span>
+                </button>
+              ))}
+            </div>
+            {!on && <p className="muted small">El ordenador tiene que estar encendido y conectado para recibir órdenes.</p>}
+          </section>
         </div>
         <div className="card metrics-card">
+          <div className="panel-head"><h2>Hardware</h2>
+            <button className="icon-btn" aria-label="Actualizar datos" disabled={!on || !!busy} onClick={() => run("GET_STATUS")}>{busy === "GET_STATUS" ? <span className="spinner" /> : <RotateCw size={18} />}</button></div>
           <MetricRow label="CPU" value={on ? pct(s?.cpu_percent) : "—"} bar={on ? s?.cpu_percent ?? null : null} side={on ? pct(s?.cpu_percent) : ""} />
           <MetricRow label="RAM" value={on && s?.ram_total_bytes ? `${gb(s.ram_used_bytes).replace(" GB", "")} / ${gb(s.ram_total_bytes)}` : "—"} bar={on ? ramPct(s) : null} side={on ? pct(ramPct(s)) : ""} />
-          <MetricRow label="Almacenamiento" value={disk ? gb(disk.total) : "—"} bar={disk?.pct ?? null} side={disk ? pct(disk.pct) : ""} />
-          <MetricRow label="Temperatura" value={s?.temperature_c != null ? `${Math.round(s.temperature_c)} °C` : "Sensor no disponible"} />
-          {s?.system_info?.cpu_model && <p className="muted small">{s.system_info.cpu_model}</p>}
-          <p className="muted small">El ordenador solo envía estos datos mientras lo tienes abierto.</p>
+          <MetricRow label="Temperatura CPU" value={s?.temperature_c != null ? `${Math.round(s.temperature_c)} °C` : "Sensor no disponible"} />
+          <MetricRow label="Temperatura GPU" value={s?.gpu_temperature_c != null ? `${Math.round(s.gpu_temperature_c)} °C` : "Sensor no disponible"} />
+          {(s?.disks ?? []).map((d) => {
+            const used = d.total_bytes ? ((d.total_bytes - d.free_bytes) / d.total_bytes) * 100 : null;
+            return <MetricRow key={d.name} label={`Disco ${d.name.replace(/\\$/, "")}`} value={`${gb(d.free_bytes)} libres de ${gb(d.total_bytes)}`} bar={used} side={pct(used)} />;
+          })}
+          {!s?.disks?.length && <MetricRow label="Almacenamiento" value={disk ? gb(disk.total) : "—"} bar={disk?.pct ?? null} side={disk ? pct(disk.pct) : ""} />}
+          <p className="muted small">{on ? "Datos en vivo mientras tienes esta pantalla abierta." : "Últimos datos recibidos; pueden estar desactualizados."}</p>
         </div>
-        <button className="card apps-entry" disabled={!on} onClick={() => setApps(true)}>
-          <AppWindow size={24} className="accent" />
-          <span className="grow"><strong>Aplicaciones abiertas</strong><small className="muted">Ver qué está abierto y cerrarlo</small></span>
-          <ChevronRight size={20} className="muted" />
-        </button>
-        <button className="card apps-entry" disabled={!on} onClick={() => setScreen(true)}>
-          <MonitorPlay size={24} className="accent" />
-          <span className="grow"><strong>Ver pantalla</strong><small className="muted">En directo, solo ver, sin manejarlo</small></span>
-          <ChevronRight size={20} className="muted" />
-        </button>
-        <button className="card apps-entry" onClick={() => go(`/parental/${device.id}`)}>
-          <ShieldCheck size={24} className="accent" />
-          <span className="grow"><strong>Control parental</strong><small className="muted">Bloqueo, horario, tiempo de juego y avisos</small></span>
-          <ChevronRight size={20} className="muted" />
-        </button>
-        <button className="card apps-entry" disabled={!on} onClick={() => setLaunch(true)}>
-          <Rocket size={24} className="accent" />
-          <span className="grow"><strong>Abrir aplicación</strong><small className="muted">Abrir un programa de su menú Inicio</small></span>
-          <ChevronRight size={20} className="muted" />
-        </button>
       </div>
       {apps && <AppsSheet device={device} onClose={() => setApps(false)} />}
       {screen && <ScreenSheet device={device} onClose={() => setScreen(false)} />}
