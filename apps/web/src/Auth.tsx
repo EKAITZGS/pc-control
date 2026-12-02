@@ -24,7 +24,7 @@ const FEATURES = [
   { icon: MonitorPlay, text: "Ve la pantalla de tus PCs en directo" },
   { icon: Activity, text: "CPU, memoria, temperatura y discos al momento" },
   { icon: CalendarClock, text: "Apaga, reinicia o suspende, ahora o programado" },
-  { icon: ShieldCheck, text: "Control parental y aulas para centros educativos" },
+  { icon: ShieldCheck, text: "Control para empresas, centros educativos y familias" },
 ];
 
 /** Computer: brand panel on the left, form on the right. Phone: only the form. */
