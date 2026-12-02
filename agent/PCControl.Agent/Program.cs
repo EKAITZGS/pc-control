@@ -128,12 +128,34 @@ static async Task<int> SetupAsync(string api)
         Install();
         var paired = Identity.LoadConfig() is not null;
         Console.WriteLine("Instalado.\n");
+
+        // Unpaired PC: show a QR. The user scans it with the app and the code arrives here without typing anything.
+        using var cts = new CancellationTokenSource();
+        var never = new TaskCompletionSource<string?>().Task;
+        var scan = never;
+        if (!paired && await QrPairing.StartAsync(api) is { } qr)
+        {
+            Console.WriteLine("Abre la app en tu móvil → Añadir ordenador → Escanear QR, y apunta a este código:\n");
+            Console.WriteLine(QrPairing.Render(QrPairing.Link(api, qr)));
+            Console.WriteLine($"(Caduca a los 10 minutos.) O escribe el código a mano.\n");
+            scan = QrPairing.WaitForCodeAsync(api, qr, cts.Token);
+        }
+        Task<string?>? read = null; // one pending read at a time: a second one would swallow the next line
         while (true)
         {
             Console.Write(paired
                 ? "Este PC ya está vinculado. Pulsa Enter para salir, o escribe un código nuevo para volver a vincularlo: "
                 : "Escribe el código de la app (Añadir → Generar código) y pulsa Enter: ");
-            var code = Console.ReadLine()?.Trim();
+            read ??= Task.Run(Console.ReadLine);
+            string? code;
+            if (await Task.WhenAny(read, scan) == scan)
+            {
+                code = await scan;
+                scan = never; // delivered or expired: keep waiting for typed input only
+                if (code is null) continue;
+                Console.WriteLine("\nCódigo recibido desde la app.");
+            }
+            else { code = (await read)?.Trim(); read = null; }
             if (string.IsNullOrEmpty(code))
             {
                 if (paired) break;
@@ -149,10 +171,13 @@ static async Task<int> SetupAsync(string api)
             }
             catch (Exception ex) { Console.WriteLine($"\n{PairError(ex)}\n"); }
         }
+        cts.Cancel();
         var started = Sc($"start {ServiceName}", ignoreErrors: true, quiet: true);
         if (started is not (0 or 1056)) // 1056 = already running
             return Pause($"El servicio no ha arrancado (error {started}). Reinicia el PC.", 1);
-        return Pause("Listo. El agente funciona en segundo plano; ya puedes cerrar esta ventana.", 0);
+        Console.WriteLine("\nListo. El agente funciona en segundo plano; ya puedes cerrar esta ventana.\nPulsa Enter para salir.");
+        await (read ?? Task.Run(Console.ReadLine)); // reuse a pending read, if any, so Enter is not eaten twice
+        return 0;
     }
     catch (Exception ex) { return Pause($"No se ha podido instalar: {ex.Message}", 1); }
 }

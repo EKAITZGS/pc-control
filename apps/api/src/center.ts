@@ -17,7 +17,7 @@ export async function accountOf(env: SupabaseEnv, userId: string): Promise<strin
 
 /** What only the administrator may do. Teachers can watch, send orders, change settings and see alerts. */
 export function adminOnly(method: string, pathname: string): boolean {
-  if (pathname === "/api/pairing-codes" || pathname === "/api/center/invite") return true;
+  if (pathname === "/api/pairing-codes" || pathname === "/api/pair-requests/claim" || pathname === "/api/center/invite") return true;
   if (pathname === "/api/groups") return method === "POST";
   if (/^\/api\/groups\/[^/]+$/.test(pathname)) return true; // delete
   if (/^\/api\/groups\/[^/]+\/(devices|pairing-code)$/.test(pathname)) return true;

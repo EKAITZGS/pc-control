@@ -2,6 +2,7 @@ import { COMMAND_TTL_MS, CONFIRM_REQUIRED, isOperation, isUuid, parseParams, typ
 import { isValidPublicKey, newPairingCode, normalizePairingCode, sha256Hex, verifyAgentSignature, verifyUser } from "./auth";
 import { DeviceHub } from "./device-hub";
 import { groupRoute } from "./groups";
+import { claimPairRequest, createPairRequest, pollPairRequest } from "./pair-request";
 import { accountOf, adminOnly, centerRoute } from "./center";
 import { notify, parseSettingsPatch, PUSH_HOSTS, type PushEnv } from "./parental";
 import { isTimeZone, nextWeeklyRun } from "./schedule";
@@ -78,6 +79,12 @@ async function route(req: Request, env: Env): Promise<Response> {
     return Response.json({ device_id: await res.json() }, { status: 201 });
   }
 
+  // Pairing by QR (see pair-request.ts): the PC shows a QR, the phone claims it, the PC picks up a normal pairing code.
+  if (pathname === "/api/agent/pair-request" && (req.method === "POST" || req.method === "GET")) {
+    if (!(await env.AGENT_LIMITER.limit({ key: `pairreq:${ip}` })).success) return err(429, "RATE_LIMITED");
+    return req.method === "POST" ? createPairRequest(env) : pollPairRequest(env, new URL(req.url).searchParams.get("poll") ?? "");
+  }
+
   if (pathname === "/api/agent/connect") {
     if (req.headers.get("Upgrade") !== "websocket") return err(426, "WEBSOCKET_REQUIRED");
     if (!(await env.AGENT_LIMITER.limit({ key: `connect:${ip}` })).success) return err(429, "RATE_LIMITED");
@@ -130,6 +137,9 @@ async function route(req: Request, env: Env): Promise<Response> {
   const userId = await accountOf(env, me);
   if (userId !== me && adminOnly(req.method, pathname)) return err(403, "ADMIN_ONLY");
   if (pathname.startsWith("/api/center/")) return centerRoute(req, env, me, userId);
+
+  if (pathname === "/api/pair-requests/claim" && req.method === "POST")
+    return claimPairRequest(env, userId, (await req.json().catch(() => null)) as { r?: unknown; group_id?: unknown } | null);
 
   if (pathname === "/api/pairing-codes" && req.method === "POST") {
     const code = newPairingCode();

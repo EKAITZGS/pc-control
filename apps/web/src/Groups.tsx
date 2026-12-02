@@ -19,11 +19,14 @@ export function Groups({ data, go }: { data: Data; go: (p: string) => void }) {
   return (
     <>
       <Header title="Aulas y grupos" sub="Órdenes y ajustes para muchos ordenadores a la vez" />
-      {!data.center && <form className="card sheet-form" onSubmit={create}>
-        <label>Nuevo grupo<input value={name} maxLength={64} required placeholder="p. ej. Aula 12" onChange={(e) => setName(e.target.value)} /></label>
-        <button className="btn primary" disabled={busy || !name.trim()}>Crear grupo</button>
-        {err && <p className="notice bad">{err}</p>}
-      </form>}
+      {!data.center && <details className="card fold" open={data.loaded && !data.groups.length}>
+        <summary>Nuevo grupo</summary>
+        <form className="sheet-form" onSubmit={create}>
+          <input aria-label="Nombre del grupo" value={name} maxLength={64} required placeholder="p. ej. Aula 12" onChange={(e) => setName(e.target.value)} />
+          <button className="btn primary" disabled={busy || !name.trim()}>Crear grupo</button>
+          {err && <p className="notice bad">{err}</p>}
+        </form>
+      </details>}
       {data.loaded && !data.groups.length && <p className="muted center-text">Todavía no hay grupos.</p>}
       <div className="room-grid">
         {data.groups.map((g) => {

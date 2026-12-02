@@ -1,10 +1,12 @@
 import { useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { Activity, Bell, CalendarClock, ChevronRight, House, LayoutDashboard, Monitor, Settings, User, Users } from "lucide-react";
+import { Activity, Bell, CalendarClock, ShieldCheck, ChevronRight, House, LayoutDashboard, Monitor, Settings, User, Users } from "lucide-react";
 import { supabase } from "./api";
 import { Auth, NewPassword } from "./Auth";
 import { lastSeenAlert, useData, useOnline, useRoute } from "./data";
 import { Alerts } from "./Alerts";
+import { Admin } from "./Center";
+import { LinkPc } from "./Link";
 import { AddDevice, Automations, Dashboard, DeviceDetail, Devices, Monitoring, Profile } from "./screens";
 import { Parental } from "./Parental";
 import { GroupDetail, Groups } from "./Groups";
@@ -37,6 +39,7 @@ export default function App() {
 const NAV = [
   { key: "", label: "Inicio", desktop: "Dashboard", icon: House, dIcon: LayoutDashboard },
   { key: "groups", label: "Aulas", desktop: "Aulas y grupos", icon: Users, dIcon: Users },
+  { key: "admin", label: "Admin", desktop: "Administración", icon: ShieldCheck, dIcon: ShieldCheck },
   { key: "alerts", label: "Alertas", desktop: "Alertas", icon: Bell, dIcon: Bell },
   { key: "devices", label: "Equipos", desktop: "Dispositivos", icon: Monitor, dIcon: Monitor },
   { key: "monitor", label: "Monitorización", desktop: "Monitorización", icon: Activity, dIcon: Activity, wide: true },
@@ -50,10 +53,10 @@ function Shell({ session }: { session: Session }) {
   const [first, id] = route;
   const section = first?.split("?")[0]; // "join?code=…" is a teacher invitation link
   const name = data.profile?.display_name || (session.user.email ?? "").split("@")[0];
-  const active = section === "add" || section === "parental" ? "devices" : section === "join" ? "profile" : section ?? "";
+  const active = section === "add" || section === "parental" || section === "link" ? "devices" : section === "join" ? "profile" : section ?? "";
 
   const isCenter = !!(data.center || data.pending || data.myRequest?.status === "approved" || data.groups.length);
-  const nav = NAV.filter((n) => n.key !== "groups" || isCenter);
+  const nav = NAV.filter((n) => (n.key !== "groups" || isCenter) && (n.key !== "admin" || data.pending !== null));
   const seen = lastSeenAlert();
   const unread = data.notes.filter((n) => n.id > seen).length + (data.pending?.length ?? 0);
   const badge = (key: string) => key === "alerts" && unread > 0 && section !== "alerts" && <b className="badge" aria-label={`${unread} sin leer`}>{unread > 99 ? "99+" : unread}</b>;
@@ -68,6 +71,8 @@ function Shell({ session }: { session: Session }) {
     case "automations": screen = <Automations data={data} />; break;
     case "join": case "profile": screen = <Profile data={data} session={session} name={name} />; break;
     case "add": screen = data.center ? <Devices data={data} go={go} /> : <AddDevice data={data} go={go} />; break;
+    case "link": screen = <LinkPc data={data} go={go} />; break;
+    case "admin": screen = data.pending !== null ? <Admin data={data} /> : <Dashboard data={data} name={name} go={go} />; break;
     case "alerts": screen = <Alerts data={data} go={go} />; break;
     case "parental": screen = id ? <Parental data={data} id={id} /> : <Devices data={data} go={go} />; break;
     default: screen = <Dashboard data={data} name={name} go={go} />;

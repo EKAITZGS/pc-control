@@ -13,6 +13,8 @@ export type Data = {
   myRequest: CenterRequest | null;
   /** Requests waiting for the platform owner; null when the signed-in user is not the owner. */
   pending: CenterRequest[] | null;
+  /** Every request, for the owner's Administration screen. */
+  requests: CenterRequest[];
   status: Record<string, Status>;
   schedules: Schedule[];
   ops7d: number;
@@ -24,7 +26,7 @@ export type Data = {
 /** Everything the screens show, kept live with Supabase Realtime (RLS applies to the stream too). */
 export function useData(): Data {
   const [state, setState] = useState<Omit<Data, "reload">>({
-    loaded: false, devices: [], groups: [], notes: [], center: null, teachers: [], myRequest: null, pending: null, status: {}, schedules: [], ops7d: 0, profile: null, plan: null,
+    loaded: false, devices: [], groups: [], notes: [], center: null, teachers: [], myRequest: null, pending: null, requests: [], status: {}, schedules: [], ops7d: 0, profile: null, plan: null,
   });
 
   const reload = useCallback(async () => {
@@ -51,6 +53,7 @@ export function useData(): Data {
       center: ((cm.data ?? []) as Member[]).find((x) => x.member_id === me) ?? null,
       teachers: ((cm.data ?? []) as Member[]).filter((x) => x.owner_id === me),
       myRequest: ((rq.data ?? []) as CenterRequest[]).find((x) => x.user_id === me) ?? null,
+      requests: ad.data?.length ? ((rq.data ?? []) as CenterRequest[]) : [],
       pending: ad.data?.length ? ((rq.data ?? []) as CenterRequest[]).filter((x) => x.status === "pending") : null,
       status: Object.fromEntries((s.data ?? []).map((x: Status) => [x.device_id, x])),
       schedules: (sc.data ?? []) as Schedule[],

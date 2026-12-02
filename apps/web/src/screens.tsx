@@ -12,8 +12,9 @@ import { useWatch, type Data } from "./data";
 import { Bar, Dot, Header, PcArt, Sheet, Spark, Toggle } from "./ui";
 import { LiveView, liveSupported } from "./Live";
 import { AlertList } from "./Alerts";
-import { CenterCard, CenterRequests } from "./Center";
+import { CenterCard } from "./Center";
 import { Qr } from "./Qr";
+import { ScanButton } from "./Link";
 
 const OP_ICON = { SHUTDOWN: Power, RESTART: RotateCw, SLEEP: Moon } as const;
 
@@ -29,12 +30,9 @@ export function Dashboard({ data, name, go }: { data: Data; name: string; go: (p
         right={!data.center && <button className="btn primary small" aria-label="Añadir ordenador" onClick={() => go("/add")}><Plus size={18} /><span className="only-desktop">Añadir ordenador</span></button>}
       />
       <div className="stats">
-        <Stat icon={<Monitor size={22} className="accent" />} value={n} label={n === 1 ? "Ordenador" : "Ordenadores"} />
-        <Stat icon={<span className="stat-dot on" />} value={online} label={online === 1 ? "Conectado" : "Conectados"} />
-        <Stat icon={<span className="stat-dot" />} value={n - online} label={n - online === 1 ? "Desconectado" : "Desconectados"} />
+        <Stat icon={<span className="stat-dot on" />} value={`${online} de ${n}`} label="Conectados" />
         <Stat icon={<Clock size={22} className="amber" />} value={data.ops7d} label="Operaciones (7 días)" />
       </div>
-      <CenterRequests data={data} />
       <div className="chips only-mobile-flex">
         <button className="chip device-chip" onClick={() => go("/monitor")}><Cpu size={16} />Monitorización</button>
         <button className="chip device-chip" onClick={() => go("/automations")}><CalendarClock size={16} />Automatizaciones</button>
@@ -58,25 +56,26 @@ export function Dashboard({ data, name, go }: { data: Data; name: string; go: (p
               </div>
             </section>
           )}
-          {data.groups.length === 0 && <DeviceList data={data} go={go} title="Tus ordenadores" />}
+          {data.groups.length === 0 && <DeviceList data={data} go={go} title="Tus ordenadores" limit={3} />}
         </div>
         <section className="card alerts-panel">
           <div className="panel-head"><h2>Últimas alertas</h2><button className="link" onClick={() => go("/alerts")}>Ver todas</button></div>
-          <AlertList data={data} notes={data.notes.slice(0, 8)} go={go} />
+          <AlertList data={data} notes={data.notes} go={go} limit={3} />
         </section>
       </div>
     </>
   );
 }
 
-function Stat({ icon, value, label }: { icon: ReactNode; value: number; label: string }) {
+function Stat({ icon, value, label }: { icon: ReactNode; value: number | string; label: string }) {
   return <div className="card stat"><div className="stat-icon">{icon}</div><div><strong>{value}</strong><span>{label}</span></div></div>;
 }
 
-export function DeviceList({ data, go, title }: { data: Data; go: (p: string) => void; title: string }) {
+export function DeviceList({ data, go, title, limit = Infinity }: { data: Data; go: (p: string) => void; title: string; limit?: number }) {
   const [q, setQ] = useState("");
   const room = (d: Device) => data.groups.find((g) => g.id === d.group_id)?.name ?? "";
-  const shown = data.devices.filter((d) => `${d.name} ${room(d)}`.toLocaleLowerCase("es").includes(q.trim().toLocaleLowerCase("es")));
+  const found = data.devices.filter((d) => `${d.name} ${room(d)}`.toLocaleLowerCase("es").includes(q.trim().toLocaleLowerCase("es")));
+  const shown = found.slice(0, limit);
   return (
     <section className="card list-card">
       <h2>{title}</h2>
@@ -102,6 +101,7 @@ export function DeviceList({ data, go, title }: { data: Data; go: (p: string) =>
           </button>
         );
       })}
+      {found.length > shown.length && <button className="link more" onClick={() => go("/devices")}>Ver los {found.length} ordenadores</button>}
     </section>
   );
 }
@@ -666,6 +666,9 @@ export function AddDevice({ data, go }: { data: Data; go: (p: string) => void })
     <>
       <Header title="Vincular un ordenador" back />
       <div className="card pair">
+        <p className="muted">¿Estás delante del ordenador? Instala el agente y escanea el QR que muestra, sin escribir códigos.</p>
+        <ScanButton go={go} />
+        <p className="muted small">O usa un código:</p>
         <div className="step"><span className="step-n">1</span><div><strong>Descarga e instala el agente</strong>
           <p className="muted">Descarga PC Control Agent en el ordenador con Windows 11.</p>
           <a className="btn small" href={AGENT_DOWNLOAD} target="_blank" rel="noreferrer"><Download size={16} /> Descargar agente</a></div></div>
@@ -719,7 +722,8 @@ export function Profile({ data, session, name }: { data: Data; session: Session;
         {!editing && <button className="icon-btn" aria-label="Cambiar nombre" onClick={() => setEditing(true)}><Pencil size={18} /></button>}
       </div>
       {err && <p className="notice bad">{err}</p>}
-      <div className="card kv-card">
+      <details className="card kv-card fold">
+        <summary>Mi plan <span className="muted">· {data.plan?.plan === "premium" ? "Premium" : "Gratuito"} · {data.devices.length} de {data.plan?.max_devices ?? 3} ordenadores</span></summary>
         <dl className="kv">
           <dt>Plan</dt><dd>{data.plan?.plan === "premium" ? "Premium" : "Gratuito"}</dd>
           <dt>Ordenadores</dt><dd>{data.devices.length} de {data.plan?.max_devices ?? 3}</dd>
@@ -727,7 +731,7 @@ export function Profile({ data, session, name }: { data: Data; session: Session;
           <dt>Automatizaciones</dt><dd>{data.schedules.length} de 20</dd>
           <dt>Zona horaria</dt><dd>{Intl.DateTimeFormat().resolvedOptions().timeZone}</dd>
         </dl>
-      </div>
+      </details>
       <CenterCard data={data} />
       <button className="btn danger-outline" onClick={() => supabase.auth.signOut()}><LogOut size={18} /> Cerrar sesión</button>
       <p className="muted small center-text">PC CONTROL · Your PC. Your Control. Anywhere.</p>

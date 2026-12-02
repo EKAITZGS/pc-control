@@ -3,7 +3,7 @@ import { api, errText, supabase } from "./api";
 import type { CenterRequest } from "./api";
 import type { Data } from "./data";
 import { Qr, joinLink } from "./Qr";
-import { Sheet } from "./ui";
+import { Header, Sheet } from "./ui";
 
 /** Profile section: the administrator invites teachers; a new account joins a center with an invitation code. */
 export function CenterCard({ data }: { data: Data }) {
@@ -27,8 +27,8 @@ export function CenterCard({ data }: { data: Data }) {
   const leave = async () => drop((await supabase.auth.getSession()).data.session!.user.id);
 
   return (
-    <section className="card center-card">
-      <h2>Centro educativo</h2>
+    <details className="card center-card fold" open={!!code || data.myRequest?.status === "pending"}>
+      <summary>{data.pending ? "Profesores" : "Centro educativo"}</summary>
       {data.center ? (
         <>
           <p className="muted">Eres profesor en <b>{data.center.center_name}</b>. Ves sus ordenadores, aulas y alertas.</p>
@@ -80,7 +80,7 @@ export function CenterCard({ data }: { data: Data }) {
           <button className="btn" onClick={() => setRemove(null)}>Cancelar</button>
         </Sheet>
       )}
-    </section>
+    </details>
   );
 }
 
@@ -113,5 +113,28 @@ function RequestRow({ r, reload }: { r: CenterRequest; reload: () => void }) {
       </div>
       {err && <p className="notice bad">{err}</p>}
     </div>
+  );
+}
+
+const STATE = { pending: "Pendiente", approved: "Aprobado", rejected: "Rechazado" };
+
+/** Owner-only screen: always reachable, even with nothing to decide. */
+export function Admin({ data }: { data: Data }) {
+  const done = data.requests.filter((r) => r.status !== "pending");
+  return (
+    <>
+      <Header title="Administración" sub="Cuentas de centro" />
+      {data.pending?.length ? <CenterRequests data={data} /> : <p className="muted">No hay solicitudes pendientes. Cuando un centro la envíe, te llegará un aviso y aparecerá aquí.</p>}
+      {done.length > 0 && (
+        <section className="card center-card">
+          <h2>Resueltas</h2>
+          <ul className="apps-list">
+            {done.map((r) => (
+              <li key={r.user_id}><span className="grow">{r.center_name}<small className="muted block">{r.email} · {r.pcs} PCs</small></span><small className={r.status === "approved" ? "accent" : "muted"}>{STATE[r.status]}</small></li>
+            ))}
+          </ul>
+        </section>
+      )}
+    </>
   );
 }
