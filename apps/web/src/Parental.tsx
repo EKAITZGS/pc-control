@@ -182,6 +182,7 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
             ? { title: "¿Bloquear las webs de la lista?", text: `${s.web_block.join(", ") || "(lista vacía)"}. Saldrá «bloqueado por el administrador» en Chrome, Edge, Brave y Firefox (en Firefox, al volver a abrirlo). Cualquier otro navegador, también los que se instalen después, se cerrará al abrirlo.`, patch: { web_mode: "BLOCK" }, danger: true, ok: "Bloquear webs" }
             : { title: "¿Desbloquear las webs?", text: "Se podrán abrir otra vez.", patch: { web_mode: null } })} />
         </Row>
+        <p className="site-label">Webs bloqueadas <span className="muted">· también en el modo estudio</span></p>
         <SiteList sites={s.web_block} busy={busy} placeholder="p. ej. twitch.tv" onChange={(list, what) => ask({ title: what, text: "Tu lista de webs bloqueadas (también se bloquea en el modo estudio).", patch: { web_block: list } })} />
         <Row icon={<BookOpen size={22} />} title="Modo estudio" sub={s.web_mode === "STUDY" ? "Bloqueados juegos, redes sociales, vídeos y streaming conocidos (y tu lista); lo demás se abre" : "Bloquea juegos y entretenimiento conocidos; lo demás se puede usar"}>
           <Toggle on={s.web_mode === "STUDY"} label="Modo estudio" onChange={(on) => ask(on

@@ -166,7 +166,7 @@ export function Devices({ data, go }: { data: Data; go: (p: string) => void }) {
   const f = new URLSearchParams(location.hash.split("?")[1] ?? "").get("f");
   return (
     <>
-      <Header title="Mis ordenadores" sub={`${n} ${n === 1 ? "ordenador" : "ordenadores"}${data.groups.length ? " sin aula" : ""}`}
+      <Header title="Equipos" sub={`${n} ${n === 1 ? "ordenador" : "ordenadores"}${data.groups.length ? " sin aula" : ""}`}
         right={!data.center && <button className="btn primary small" aria-label="Añadir ordenador" onClick={() => go("/add")}><Plus size={18} /><span className="only-desktop">Añadir ordenador</span></button>} />
       <DeviceList data={data} go={go} title="Ordenadores" filter={FILTERS.some(([k]) => k === f) ? (f as Filter) : "all"} />
     </>

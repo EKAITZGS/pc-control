@@ -477,3 +477,10 @@ ul.card.apps-list { padding: 4px 16px; }
 @media (max-width: 420px) { .hero-card .pc-art.big { width: 96px; } }
 .hero-info, .hero-info .hero-status { text-align: left; justify-content: flex-start; }
 @media (min-width: 900px) { .screen-head.with-back .titles { text-align: left; } }
+
+/* ---------- 2.0: small polish ---------- */
+/* A primary button that can't be pressed yet is neutral grey, not a muddy half-transparent green. */
+.btn.primary:disabled { background: var(--surface); border-color: var(--border-strong); color: var(--muted); opacity: 1; }
+/* The card's own border already closes the list: no separator on its last row. */
+.settings-list > :last-child { border-bottom: 0; }
+.site-label { padding: 2px 0 8px 34px; font-size: 13px; font-weight: 600; }

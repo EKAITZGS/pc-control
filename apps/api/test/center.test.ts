@@ -41,7 +41,9 @@ describe("center", () => {
     const call = (path: string, body?: object) => centerRoute(new Request(`https://x/api/center/${path}`, { method: "POST", body: body && JSON.stringify(body) }), env, U, U);
     fake(() => Response.json([]));
     expect((await call("invite")).status).toBe(403);
-    fake((u) => u.includes("app_admins") ? Response.json([{ user_id: U }]) : u.includes("center_invites") ? new Response(null, { status: 201 }) : Response.json([]));
+    fake((u) => u.includes("app_admins") ? Response.json([{ user_id: U }]) : Response.json([]));
+    expect((await call("invite")).status).toBe(403); // the platform owner approves centers but is not one
+    fake((u) => u.includes("center_requests") ? Response.json([{ user_id: U }]) : u.includes("center_invites") ? new Response(null, { status: 201 }) : Response.json([]));
     expect((await call("invite")).status).toBe(201);
     const calls = fake(() => new Response("NOT_OWNER", { status: 400 }));
     expect((await call("request", { name: "Centro", pcs: 5000 })).status).toBe(400);

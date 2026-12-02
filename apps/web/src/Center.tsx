@@ -33,15 +33,17 @@ export function CenterCard({ data }: { data: Data }) {
   const drop = (id: string) => run(async () => { await api(`/api/center/members/${id}`, { method: "DELETE" }); setRemove(null); });
   const leave = async () => drop((await supabase.auth.getSession()).data.session!.user.id);
 
+  // The platform owner approves centers in Admin but is not one: no center card unless they really are a center.
+  if (data.pending !== null && !data.center && data.myRequest?.status !== "approved") return null;
   return (
     <details className="card center-card fold" open={!!code || data.myRequest?.status === "pending"}>
-      <summary>{data.pending ? "Profesores" : "Centro educativo"}</summary>
+      <summary>{data.myRequest?.status === "approved" ? "Profesores" : "Centro educativo"}</summary>
       {data.center ? (
         <>
           <p className="muted">Eres profesor en <b>{data.center.center_name}</b>. Ves los ordenadores, aulas y alertas que el centro te ha asignado.</p>
           <button className="btn" disabled={busy} onClick={() => setRemove({ id: "", text: "¿Salir del centro?" })}>Salir del centro</button>
         </>
-      ) : data.myRequest?.status !== "approved" && !data.pending ? (
+      ) : data.myRequest?.status !== "approved" ? (
         <>
           {data.myRequest?.status === "pending" ? (
             <p className="notice">Solicitud de <b>{data.myRequest.center_name}</b> enviada. Pendiente de aprobación.</p>

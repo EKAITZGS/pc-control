@@ -33,8 +33,8 @@ createRoot(document.getElementById("root")!).render(
   <div className="shell">
     <aside className="sidebar"><Logo size={20} />
       <nav><a className={s === "dash" ? "active" : ""} href="?s=dash"><LayoutDashboard size={20} />Dashboard</a>
-        <a className={s === "devices" ? "active" : ""} href="?s=devices"><Monitor size={20} />Mis ordenadores</a></nav></aside>
-    <main className="content">{s === "devices" ? <Devices data={data} go={go} /> : s === "detail" ? <DeviceDetail data={data} id="b" go={go} /> : s === "alerts" ? <Alerts data={data} go={go} />
+        <a className={s === "devices" ? "active" : ""} href="?s=devices"><Monitor size={20} />Equipos</a></nav></aside>
+    <main className="content">{s === "devices" ? <Devices data={data} go={go} /> : s === "detail" ? <DeviceDetail data={data} id={new URLSearchParams(location.search).get("id") ?? "b"} go={go} /> : s === "alerts" ? <Alerts data={data} go={go} />
       : s === "groups" ? <Groups data={data} go={go} /> : s === "group" ? <GroupDetail data={data} id="g1" go={go} /> : s === "monitor" ? <Monitoring data={data} id="a" go={go} /> : <Dashboard data={data} name="Ekaitz" go={go} />}</main>
     <nav className="tabbar"><a className={s === "dash" ? "active" : ""} href="?s=dash"><House size={22} /><span>Inicio</span></a>
       <a href="#"><Bell size={22} /><span>Alertas</span></a><a className={s === "devices" ? "active" : ""} href="?s=devices"><Monitor size={22} /><span>Equipos</span></a>

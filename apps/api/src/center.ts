@@ -54,11 +54,10 @@ export async function centerRoute(req: Request, env: SupabaseEnv & PushEnv, me: 
 
   if (pathname === "/api/center/invite" && req.method === "POST") {
     if (me !== account) return err(403, "ADMIN_ONLY");
-    // Approved centers invite; so does the platform owner (who approves the others).
+    // Only approved centers invite teachers. The platform owner approves centers but is not one (owner's decision 2026-12-02).
     const ok = await db(env, `center_requests?user_id=eq.${me}&status=eq.approved&select=user_id`);
-    const owner = await db(env, `app_admins?user_id=eq.${me}&select=user_id`);
-    if (!ok.ok || !owner.ok) throw new Error(`center status failed: ${ok.status} ${owner.status}`);
-    if (!((await ok.json()) as unknown[]).length && !((await owner.json()) as unknown[]).length) return err(403, "NOT_APPROVED");
+    if (!ok.ok) throw new Error(`center status failed: ${ok.status}`);
+    if (!((await ok.json()) as unknown[]).length) return err(403, "NOT_APPROVED");
     const code = newPairingCode(), expires_at = new Date(Date.now() + INVITE_TTL_MS).toISOString();
     const res = await db(env, "center_invites", { method: "POST", headers: { Prefer: "return=minimal" },
       body: JSON.stringify({ owner_id: me, code_hash: await sha256Hex(code), expires_at }) });

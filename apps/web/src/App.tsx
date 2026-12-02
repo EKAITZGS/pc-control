@@ -41,7 +41,7 @@ const NAV = [
   { key: "groups", label: "Aulas", desktop: "Aulas y grupos", icon: Users, dIcon: Users },
   { key: "admin", label: "Admin", desktop: "Administración", icon: ShieldCheck, dIcon: ShieldCheck },
   { key: "alerts", label: "Alertas", desktop: "Alertas", icon: Bell, dIcon: Bell },
-  { key: "devices", label: "Equipos", desktop: "Mis ordenadores", icon: Monitor, dIcon: Monitor },
+  { key: "devices", label: "Equipos", desktop: "Equipos", icon: Monitor, dIcon: Monitor },
   { key: "monitor", label: "Monitorización", desktop: "Monitorización", icon: Activity, dIcon: Activity, wide: true },
   { key: "automations", label: "Automat.", desktop: "Automatizaciones", icon: CalendarClock, dIcon: CalendarClock, wide: true },
   { key: "profile", label: "Perfil", desktop: "Configuración", icon: User, dIcon: Settings },
@@ -55,7 +55,7 @@ function Shell({ session }: { session: Session }) {
   const name = data.profile?.display_name || (session.user.email ?? "").split("@")[0];
   const active = section === "add" || section === "parental" || section === "link" ? "devices" : section === "join" ? "profile" : section ?? "";
 
-  const isCenter = !!(data.center || data.pending || data.myRequest?.status === "approved" || data.groups.length);
+  const isCenter = !!(data.center || data.myRequest?.status === "approved" || data.groups.length); // the platform owner is not a center
   const nav = NAV.filter((n) => (n.key !== "groups" || isCenter) && (n.key !== "admin" || data.pending !== null));
   const seen = lastSeenAlert();
   const unread = data.notes.filter((n) => n.id > seen).length + (data.pending?.length ?? 0);
