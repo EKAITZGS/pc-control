@@ -10,6 +10,10 @@ using PCControl.Agent;
 // PCControl.Agent.exe install | uninstall | status | run (console, for debugging)
 // The Windows service starts the exe without arguments and goes straight to "run".
 const string ServiceName = "PCControlAgent";
+// Service permissions: SYSTEM and Administrators control it; any other signed-in user (a student's standard account)
+// may only see it. Without this a standard user cannot stop, change or delete it either; this pins it down explicitly.
+// Still listed in Services for administrators, who can stop and remove it (uninstall).
+const string ServiceSddl = "D:(A;;CCLCSWLOCRRC;;;AU)(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)";
 const string DefaultApi = "https://pc-control-api.ekaitzmartinezm.workers.dev";
 
 var apiArg = args.SkipWhile(a => a != "--api").Skip(1).FirstOrDefault();
@@ -183,10 +187,12 @@ static bool Install()
     if (upgrading)
     {
         Sc($"config {ServiceName} {binPath}", quiet: true);
+        Sc($"sdset {ServiceName} {ServiceSddl}", quiet: true); // installs from older versions get the protected permissions too
         Sc($"start {ServiceName}", ignoreErrors: true, quiet: true);
         return true;
     }
     Sc($"create {ServiceName} {binPath} start= delayed-auto DisplayName= \"PC CONTROL Agent\"", quiet: true);
+    Sc($"sdset {ServiceName} {ServiceSddl}", quiet: true);
     Sc($"description {ServiceName} \"Remote power control and monitoring for PC CONTROL.\"", quiet: true);
     Sc($"failure {ServiceName} reset= 86400 actions= restart/5000/restart/30000/restart/60000", quiet: true);
     if (Identity.LoadConfig() is not null) Sc($"start {ServiceName}", quiet: true);

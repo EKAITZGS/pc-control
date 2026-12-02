@@ -242,6 +242,7 @@ img.app-badge { padding: 4px; object-fit: contain; }
 .step p { font-size: 13.5px; margin: 3px 0 10px; }
 .code-box { display: flex; align-items: center; justify-content: space-between; border: 1px solid var(--border-strong); border-radius: 14px; padding: 8px 8px 8px 18px; margin: 4px 0 12px; }
 .code-box span { font-size: 26px; font-weight: 700; letter-spacing: 0.08em; }
+.qr { display: block; margin: 4px auto 14px; border-radius: 12px; background: #fff; max-width: 100%; height: auto; }
 .pair .center-text svg { vertical-align: -2px; }
 .paired { text-align: center; display: grid; justify-items: center; gap: 10px; padding: 8px 0; }
 

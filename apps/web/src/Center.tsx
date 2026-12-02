@@ -2,12 +2,13 @@ import { useState, type FormEvent } from "react";
 import { api, errText, supabase } from "./api";
 import type { CenterRequest } from "./api";
 import type { Data } from "./data";
+import { Qr, joinLink } from "./Qr";
 import { Sheet } from "./ui";
 
 /** Profile section: the administrator invites teachers; a new account joins a center with an invitation code. */
 export function CenterCard({ data }: { data: Data }) {
   const [invite, setInvite] = useState<string | null>(null);
-  const [code, setCode] = useState(""), [err, setErr] = useState(""), [busy, setBusy] = useState(false);
+  const [code, setCode] = useState(() => new URLSearchParams(location.hash.split("?")[1] ?? "").get("code") ?? ""), [err, setErr] = useState(""), [busy, setBusy] = useState(false);
   const [remove, setRemove] = useState<{ id: string; text: string } | null>(null);
 
   async function run(task: () => Promise<void>) {
@@ -67,7 +68,8 @@ export function CenterCard({ data }: { data: Data }) {
           )}
           <button className="btn primary" disabled={busy} onClick={makeInvite}>Invitar profesor</button>
           {invite && <><div className="code-box"><span>{invite.slice(0, 4)}-{invite.slice(4)}</span></div>
-            <p className="muted small">Para un solo profesor, válido 48 horas. El profesor crea su cuenta y lo escribe en Perfil.</p></>}
+            <Qr text={joinLink(location.origin, invite)} />
+            <p className="muted small">Para un solo profesor, válido 48 horas. Que escanee el QR con la cámara (o escriba el código en Perfil) tras crear su cuenta.</p></>}
         </>
       )}
       {err && <p className="notice bad">{err}</p>}

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { ChevronRight, KeyRound, Lock, LockOpen, Moon, Power, RotateCw, SlidersHorizontal, Trash2, Users } from "lucide-react";
 import { AGENT_DOWNLOAD, api, errText, OP_LABEL, supabase } from "./api";
 import type { Data } from "./data";
+import { Qr } from "./Qr";
 import { Dot, Header, Sheet } from "./ui";
 
 /** Groups (e.g. one per classroom): same settings and orders for all their PCs. */
@@ -212,6 +213,7 @@ function ClassCode({ groupId, name, joined, reload, onClose }: { groupId: string
       {code ? (
         <>
           <div className="code-box"><span>{code.code.slice(0, 4)}-{code.code.slice(4)}</span></div>
+          <Qr text={code.code} />
           <p className="muted small center-text" role="status">Para {code.uses} ordenadores · caduca a las {new Date(code.expires_at).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })} · vinculados ahora: {Math.max(0, joined - code.before)}</p>
           <p className="muted small">Apúntalo: al cerrar esta ventana no se puede volver a ver.</p>
           <button className="btn" onClick={reload}>Actualizar</button>

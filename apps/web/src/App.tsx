@@ -47,9 +47,10 @@ const NAV = [
 function Shell({ session }: { session: Session }) {
   const data = useData();
   const [route, go] = useRoute();
-  const [section, id] = route;
+  const [first, id] = route;
+  const section = first?.split("?")[0]; // "join?code=…" is a teacher invitation link
   const name = data.profile?.display_name || (session.user.email ?? "").split("@")[0];
-  const active = section === "add" || section === "parental" ? "devices" : section ?? "";
+  const active = section === "add" || section === "parental" ? "devices" : section === "join" ? "profile" : section ?? "";
 
   const seen = lastSeenAlert();
   const unread = data.notes.filter((n) => n.id > seen).length + (data.pending?.length ?? 0);
@@ -63,7 +64,7 @@ function Shell({ session }: { session: Session }) {
       : <GroupDetail key={id} data={data} id={id} go={go} />; break;
     case "monitor": screen = <Monitoring data={data} id={id} go={go} />; break;
     case "automations": screen = <Automations data={data} />; break;
-    case "profile": screen = <Profile data={data} session={session} name={name} />; break;
+    case "join": case "profile": screen = <Profile data={data} session={session} name={name} />; break;
     case "add": screen = data.center ? <Devices data={data} go={go} /> : <AddDevice data={data} go={go} />; break;
     case "alerts": screen = <Alerts data={data} go={go} />; break;
     case "parental": screen = id ? <Parental data={data} id={id} /> : <Devices data={data} go={go} />; break;
