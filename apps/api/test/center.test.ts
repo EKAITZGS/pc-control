@@ -45,9 +45,8 @@ describe("center", () => {
     expect((await call("invite")).status).toBe(201);
     const calls = fake(() => new Response("NOT_OWNER", { status: 400 }));
     expect((await call("request", { name: "Centro", pcs: 5000 })).status).toBe(400);
-    expect((await call(`requests/${T}`, { approve: true })).status).toBe(400);
     expect(calls).toHaveLength(0);
-    expect((await call(`requests/${T}`, { approve: true, max_devices: 600 })).status).toBe(403);
+    expect((await call(`requests/${T}`, { approve: true })).status).toBe(403);
   });
   it("an alert is stored for the center and reaches the teachers' phones too", async () => {
     const calls = fake((u) => u.includes("center_members") ? Response.json([{ member_id: T }]) : u.includes("push_subscriptions") ? Response.json([]) : new Response(null, { status: 201 }));

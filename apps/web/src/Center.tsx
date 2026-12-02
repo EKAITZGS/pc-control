@@ -21,7 +21,7 @@ export function CenterCard({ data }: { data: Data }) {
   const ask = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
-    run(() => api("/api/center/request", { method: "POST", body: JSON.stringify({ name: f.get("name"), pcs: Number(f.get("pcs")) }) }));
+    run(() => api("/api/center/request", { method: "POST", body: JSON.stringify({ name: f.get("name"), }) }));
   };
   const drop = (id: string) => run(async () => { await api(`/api/center/members/${id}`, { method: "DELETE" }); setRemove(null); });
   const leave = async () => drop((await supabase.auth.getSession()).data.session!.user.id);
@@ -43,7 +43,6 @@ export function CenterCard({ data }: { data: Data }) {
               <p className="muted">{data.myRequest ? "La solicitud no se aceptó. Puedes enviarla de nuevo." : "Para gestionar un centro (muchos ordenadores y profesores), solicítalo aquí."}</p>
               <form className="sheet-form" onSubmit={ask}>
                 <label>Nombre del centro<input name="name" maxLength={80} required /></label>
-                <label>Número de ordenadores<input name="pcs" type="number" inputMode="numeric" min={1} max={1000} required /></label>
                 <button className="btn primary" disabled={busy}>Solicitar cuenta de centro</button>
               </form>
             </>
@@ -96,17 +95,16 @@ export function CenterRequests({ data }: { data: Data }) {
 }
 
 function RequestRow({ r, reload }: { r: CenterRequest; reload: () => void }) {
-  const [max, setMax] = useState(String(r.pcs)), [err, setErr] = useState(""), [busy, setBusy] = useState(false);
+  const [err, setErr] = useState(""), [busy, setBusy] = useState(false);
   async function decide(approve: boolean) {
     setBusy(true); setErr("");
-    try { await api(`/api/center/requests/${r.user_id}`, { method: "POST", body: JSON.stringify({ approve, max_devices: Number(max) }) }); reload(); }
+    try { await api(`/api/center/requests/${r.user_id}`, { method: "POST", body: JSON.stringify({ approve }) }); reload(); }
     catch (e) { setErr(errText((e as Error).message)); }
     setBusy(false);
   }
   return (
     <div className="card center-card">
       <div><strong>{r.center_name}</strong><small className="muted block">{r.email}</small></div>
-      <label className="sheet-form">Límite de ordenadores (pide {r.pcs})<input type="number" inputMode="numeric" min={1} max={1000} value={max} onChange={(e) => setMax(e.target.value)} /></label>
       <div className="two-buttons">
         <button className="btn primary" disabled={busy} onClick={() => decide(true)}>Aceptar</button>
         <button className="btn danger-outline" disabled={busy} onClick={() => decide(false)}>Rechazar</button>
@@ -130,7 +128,7 @@ export function Admin({ data }: { data: Data }) {
           <h2>Resueltas</h2>
           <ul className="apps-list">
             {done.map((r) => (
-              <li key={r.user_id}><span className="grow">{r.center_name}<small className="muted block">{r.email} · {r.pcs} PCs</small></span><small className={r.status === "approved" ? "accent" : "muted"}>{STATE[r.status]}</small></li>
+              <li key={r.user_id}><span className="grow">{r.center_name}<small className="muted block">{r.email}</small></span><small className={r.status === "approved" ? "accent" : "muted"}>{STATE[r.status]}</small></li>
             ))}
           </ul>
         </section>

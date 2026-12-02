@@ -57,7 +57,7 @@ export async function centerRoute(req: Request, env: SupabaseEnv & PushEnv, me: 
   if (pathname === "/api/center/request" && req.method === "POST") {
     if (me !== account) return err(403, "ADMIN_ONLY");
     const b = (await req.json().catch(() => null)) as { name?: unknown; pcs?: unknown } | null;
-    const name = typeof b?.name === "string" ? b.name.trim() : "", pcs = b?.pcs;
+    const name = typeof b?.name === "string" ? b.name.trim() : "", pcs = b?.pcs ?? 1; // the number of PCs is no longer asked: only the owner's yes counts
     if (!name || name.length > 80) return err(400, "INVALID_NAME");
     if (!isCount(pcs)) return err(400, "INVALID_COUNT");
     const res = await db(env, "rpc/request_center", { method: "POST", body: JSON.stringify({ p_user: me, p_name: name, p_pcs: pcs }) });
@@ -68,17 +68,16 @@ export async function centerRoute(req: Request, env: SupabaseEnv & PushEnv, me: 
     }
     const owners = await db(env, "app_admins?select=user_id");
     if (owners.ok) for (const o of (await owners.json()) as { user_id: string }[])
-      await notify(env, o.user_id, null, "Solicitud de centro", `${name} pide ${pcs} ordenadores.`, o.user_id);
+      await notify(env, o.user_id, null, "Solicitud de centro", `${name} pide ser centro.`, o.user_id);
     return new Response(null, { status: 204 });
   }
 
   // The owner accepts or rejects. The database function checks that `me` really is the owner.
   const d = pathname.match(/^\/api\/center\/requests\/([^/]+)$/);
   if (d && req.method === "POST" && isUuid(d[1])) {
-    const b = (await req.json().catch(() => null)) as { approve?: unknown; max_devices?: unknown } | null;
+    const b = (await req.json().catch(() => null)) as { approve?: unknown } | null;
     if (typeof b?.approve !== "boolean") return err(400, "INVALID_BODY");
-    if (b.approve && !isCount(b.max_devices)) return err(400, "INVALID_COUNT");
-    const res = await db(env, "rpc/decide_center", { method: "POST", body: JSON.stringify({ p_admin: me, p_user: d[1], p_approve: b.approve, p_max: b.approve ? b.max_devices : 0 }) });
+    const res = await db(env, "rpc/decide_center", { method: "POST", body: JSON.stringify({ p_admin: me, p_user: d[1], p_approve: b.approve, p_max: b.approve ? 100000 : 0 }) });
     if (!res.ok) {
       const text = await res.text();
       if (text.includes("NOT_OWNER")) return err(403, "NOT_OWNER");
@@ -86,7 +85,7 @@ export async function centerRoute(req: Request, env: SupabaseEnv & PushEnv, me: 
       throw new Error(`decide_center failed: ${res.status} ${text}`);
     }
     await notify(env, d[1], null, b.approve ? "Centro aprobado" : "Solicitud rechazada",
-      b.approve ? `Ya puedes vincular hasta ${b.max_devices} ordenadores e invitar profesores.` : "Tu solicitud de centro no se ha aceptado.", d[1]);
+      b.approve ? "Ya puedes crear aulas, vincular ordenadores e invitar profesores." : "Tu solicitud de centro no se ha aceptado.", d[1]);
     return new Response(null, { status: 204 });
   }
 
