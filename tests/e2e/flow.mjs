@@ -229,6 +229,13 @@ try {
   check("assigned teacher sees that classroom's PC (RLS)", (await json(await rest(T, `devices?id=eq.${DEV}&select=id`)))?.length === 1);
   check("assigned teacher sees its status (RLS)", (await json(await rest(T, `device_status?device_id=eq.${DEV}&select=device_id`)))?.length === 1);
   check("assigned teacher can open the live view", (await api(T, `/api/devices/${DEV}/live`, { method: "POST" })).status === 200);
+  const tc = await api(T, `/api/devices/${DEV}/commands`, { method: "POST", body: JSON.stringify({ operation: "GET_STATUS" }) });
+  await sleep(1000);
+  const log = await json(await rest(A, `activity_logs?device_id=eq.${DEV}&event=eq.LIVE_VIEW&select=details`));
+  check("the administrator sees in the log that the teacher watched the screen", Array.isArray(log) && log.some((l) => l.details?.actor_id === T.id), JSON.stringify(log));
+  const who = await json(await rest(A, `commands?device_id=eq.${DEV}&actor_id=eq.${T.id}&select=operation`));
+  check("each order records which teacher sent it", tc.status === 202 && who?.length === 1, JSON.stringify(who));
+  check("a teacher cannot read the activity log", (await json(await rest(T, "activity_logs?select=id")))?.length === 0);
   await svc(`devices?id=eq.${DEV}`, { method: "PATCH", body: JSON.stringify({ group_id: null }) }); // PC leaves the classroom
   check("PC outside the teacher's classrooms is hidden again", (await json(await rest(T, `devices?id=eq.${DEV}&select=id`)))?.length === 0
     && (await api(T, `/api/devices/${DEV}/live`, { method: "POST" })).status === 404);

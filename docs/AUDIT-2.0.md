@@ -63,3 +63,14 @@ solo en el Worker.
   STUN/TURN. WebRTC solo aportaría algo menos de latencia a cambio de un servidor TURN: hoy no hay mejora demostrable.
 - **Sin dependencias nuevas** (TanStack Query, Zustand, Zod, Recharts…): el estado remoto ya es Supabase Realtime +
   recarga y las gráficas ya existen. Se añadirán solo si un problema concreto lo justifica.
+
+## Corregido en esta tanda (rama `claude/changes`, desplegado y probado en producción)
+
+| Punto | Cambio | Prueba |
+|---|---|---|
+| 1. Profesores con acceso total | `center_member_groups` + `all_groups`; RLS con `sees()` en dispositivos, estado, órdenes, programaciones, ajustes, avisos y aulas; Worker con una sola puerta (`can_access_device`) para todas las rutas de PC, programaciones y aulas; avisos push solo a profesores del aula; pantalla «Aulas» por profesor en Perfil. Los profesores existentes conservan «todas las aulas». | E2E: 10 comprobaciones con RLS real (sin aulas no ve nada, con aula sí, fuera del aula no, no puede asignarse aulas) |
+| 2. Cabeceras | `_headers`: CSP, `frame-ancestors 'none'`, `nosniff`, `Referrer-Policy`, `Permissions-Policy` (cámara solo para el escáner QR propio) | `curl -I` en producción; la app carga sin errores de consola |
+| 3. Auditoría | `commands.actor_id` (quién mandó cada orden) y `activity_logs` para ver en directo, control parental y aulas de profesores; «Registro de actividad» en Alertas, solo para el titular | E2E: 3 comprobaciones (el titular ve quién miró y quién mandó; un profesor no lee el registro) |
+| 4. Privilegios sobrantes | `revoke` en `push_subscriptions`, `device_settings`, `notifications` | Migración aplicada; E2E 65/65 |
+
+Decisión del dueño (2026-12-02): el directo sigue siendo **solo ver** (sin ratón ni teclado remotos).

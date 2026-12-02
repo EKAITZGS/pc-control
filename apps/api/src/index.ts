@@ -3,7 +3,7 @@ import { isValidPublicKey, newPairingCode, normalizePairingCode, sha256Hex, veri
 import { DeviceHub } from "./device-hub";
 import { groupRoute } from "./groups";
 import { claimPairRequest, createPairRequest, pollPairRequest } from "./pair-request";
-import { accountOf, adminOnly, canAccessDevice, centerRoute } from "./center";
+import { accountOf, adminOnly, audit, canAccessDevice, centerRoute } from "./center";
 import { notify, parseSettingsPatch, PUSH_HOSTS, type PushEnv } from "./parental";
 import { isTimeZone, nextWeeklyRun } from "./schedule";
 import { db, patch, type SupabaseEnv } from "./supabase";
@@ -217,12 +217,14 @@ async function route(req: Request, env: Env): Promise<Response> {
     const [row] = (await res.json()) as unknown[];
     if (!row) return err(404, "NOT_FOUND");
     await hub(env, deviceId).fetch("https://hub/settings", { method: "POST", body: JSON.stringify(row) });
+    await audit(env, userId, me, deviceId, "PARENTAL_SETTINGS", { keys: Object.keys(parsed.patch).filter((k) => k !== "timezone") });
     return Response.json(row);
   }
   if (m[2] === "/usage" && req.method === "GET") {
     return hub(env, deviceId).fetch(`https://hub/usage?days=${Number(new URL(req.url).searchParams.get("days")) || 7}`);
   }
   if (m[2] === "/live" && req.method === "POST") {
+    await audit(env, userId, me, deviceId, "LIVE_VIEW");
     return hub(env, deviceId).fetch("https://hub/live-ticket", { method: "POST" });
   }
   if (m[2] === "/watch" && req.method === "POST") {
@@ -273,7 +275,7 @@ async function createCommand(env: Env, userId: string, deviceId: string, operati
   const ins = await db(env, "commands", {
     method: "POST", headers: { Prefer: "return=representation" },
     body: JSON.stringify({
-      user_id: userId, device_id: deviceId, operation, client_request_id: opts.idem ?? null, schedule_id: opts.scheduleId ?? null, params: opts.params ?? null,
+      user_id: userId, actor_id: opts.actor ?? null, device_id: deviceId, operation, client_request_id: opts.idem ?? null, schedule_id: opts.scheduleId ?? null, params: opts.params ?? null,
       expires_at: new Date(Date.now() + COMMAND_TTL_MS).toISOString(),
     }),
   });

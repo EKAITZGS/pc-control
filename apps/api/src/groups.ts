@@ -106,7 +106,7 @@ export async function groupRoute(req: Request, env: SupabaseEnv, userId: string,
     if (!ids.length) return Response.json({ results: [] });
     const expires_at = new Date(Date.now() + COMMAND_TTL_MS).toISOString();
     const orders = await rows<{ id: string; device_id: string }>(env, "commands",
-      { method: "POST", body: JSON.stringify(ids.map((device_id) => ({ user_id: userId, device_id, operation, expires_at }))) });
+      { method: "POST", body: JSON.stringify(ids.map((device_id) => ({ user_id: userId, actor_id: me, device_id, operation, expires_at }))) });
     const results: { id: string; device_id: string; status: string; error?: string }[] = [];
     for (const batch of chunks(orders, 50))
       await Promise.all(batch.map(async (cmd) => {

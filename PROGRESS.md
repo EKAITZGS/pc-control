@@ -119,3 +119,9 @@
 - Móvil: «Ver pantalla» abre en directo (WebCodecs; Annex B → AVCC + avcC) con pestaña «Captura» de reserva; si el móvil no tiene WebCodecs, solo captura.
 - Probado: grabación local de 45 frames en 3,5 s, ffmpeg la decodifica sin errores; las funciones reales de `Live.tsx` decodifican 45/45 en Chromium. E2E 52/52 en producción.
 - Probado por el usuario en su iPhone: funciona. Sin medir: la latencia por datos móviles.
+
+### 2026-12-02 — PC CONTROL 2.0, tanda 1: auditoría y seguridad
+- Auditoría completa en `docs/AUDIT-2.0.md` (matriz real, diagnóstico, decisiones).
+- Profesores solo con sus aulas (RLS + Worker + avisos), cabeceras de seguridad, registro de actividad con autor de cada orden, privilegios sobrantes revocados. Migraciones `20261202600000_teacher_groups` y `20261202700000_audit` (reversibles).
+- «Dispositivos» solo lista ordenadores sin aula.
+- Pruebas: 15 protocolo, 48 API, 2 web, agente compila; E2E 65/65 en producción. El directo sigue siendo solo ver (decisión del dueño).

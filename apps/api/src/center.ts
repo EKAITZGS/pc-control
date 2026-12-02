@@ -31,6 +31,14 @@ async function rpcBool(env: SupabaseEnv, fn: string, args: Record<string, unknow
   return (await res.json()) === true;
 }
 
+/** Activity log for the administrator (activity_logs, readable only by the account owner): who did what, on which PC.
+ *  A failed write is logged, never shown to the user: the action itself already happened. */
+export async function audit(env: SupabaseEnv, account: string, me: string, deviceId: string | null, event: string, details: Record<string, unknown> = {}) {
+  const res = await db(env, "activity_logs", { method: "POST", headers: { Prefer: "return=minimal" },
+    body: JSON.stringify({ user_id: account, device_id: deviceId, event, details: { ...details, actor_id: me } }) });
+  if (!res.ok) console.error("audit failed", event, res.status, await res.text());
+}
+
 /** What only the administrator may do. Teachers can watch, send orders, change settings and see alerts. */
 export function adminOnly(method: string, pathname: string): boolean {
   if (pathname === "/api/pairing-codes" || pathname === "/api/pair-requests/claim" || pathname === "/api/center/invite") return true;
@@ -154,6 +162,7 @@ export async function centerRoute(req: Request, env: SupabaseEnv & PushEnv, me: 
         body: JSON.stringify(valid.map((group_id) => ({ member_id: m[1], group_id }))) });
       if (!ins.ok) throw new Error(`member groups insert failed: ${ins.status} ${await ins.text()}`);
     }
+    await audit(env, me, me, null, "TEACHER_ROOMS", { member_id: m[1], all_groups: b.all_groups, group_ids: valid });
     return Response.json({ member_id: m[1], all_groups: b.all_groups, group_ids: valid });
   }
   return err(404, "NOT_FOUND");

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { Bell } from "lucide-react";
-import { ago, type Note } from "./api";
+import { ago, OP_LABEL, supabase, type Note } from "./api";
 import { lastSeenAlert, markAlertsSeen, type Data } from "./data";
 import { PushSetup } from "./Parental";
 import { Header } from "./ui";
@@ -51,6 +51,44 @@ export function Alerts({ data, go }: { data: Data; go: (p: string) => void }) {
         </div>
       )}
       <div className="card alerts-page"><AlertList data={data} notes={notes} go={go} newerThan={seen} /></div>
+      {!data.center && <ActivityLog data={data} />}
     </>
+  );
+}
+
+type Entry = { id: string; at: string; who: string | null; device: string | null; text: string };
+const EVENTS: Record<string, string> = {
+  LIVE_VIEW: "vio la pantalla en directo", PARENTAL_SETTINGS: "cambió el control parental", TEACHER_ROOMS: "cambió las aulas de un profesor",
+  DEVICE_PAIRED: "vinculó un ordenador", DEVICE_UNLINKED: "desvinculó un ordenador",
+};
+
+/** Who did what (owner only: activity_logs and the actor of each order are readable just by the account). */
+function ActivityLog({ data }: { data: Data }) {
+  const [rows, setRows] = useState<Entry[] | null>(null), [me, setMe] = useState("");
+  useEffect(() => {
+    (async () => {
+      setMe((await supabase.auth.getSession()).data.session?.user.id ?? "");
+      const [logs, cmds] = await Promise.all([
+        supabase.from("activity_logs").select("id,device_id,event,details,created_at").order("created_at", { ascending: false }).limit(50),
+        supabase.from("commands").select("id,device_id,operation,actor_id,created_at").not("actor_id", "is", null).order("created_at", { ascending: false }).limit(50),
+      ]);
+      const a: Entry[] = (logs.data ?? []).map((l) => ({ id: l.id, at: l.created_at, who: (l.details as { actor_id?: string } | null)?.actor_id ?? null,
+        device: l.device_id, text: EVENTS[l.event] ?? l.event }));
+      const b: Entry[] = (cmds.data ?? []).map((c) => ({ id: c.id, at: c.created_at, who: c.actor_id, device: c.device_id, text: `mandó «${OP_LABEL[c.operation] ?? c.operation}»` }));
+      setRows([...a, ...b].sort((x, y) => y.at.localeCompare(x.at)).slice(0, 50));
+    })().catch(() => setRows([]));
+  }, []);
+  const name = (id: string | null) => !id ? "Alguien" : id === me ? "Tú" : data.teachers.find((t) => t.member_id === id)?.name ?? "Un profesor que ya no está";
+  return (
+    <section className="card alerts-page">
+      <h2>Registro de actividad</h2>
+      <p className="muted small">Quién mandó órdenes, vio pantallas o cambió ajustes. Solo lo ves tú.</p>
+      {!rows ? <p className="muted center-text">Cargando…</p> : !rows.length ? <p className="muted center-text">Todavía no hay actividad registrada.</p> : (
+        <ul className="activity-list">{rows.map((r) => (
+          <li key={r.id}><strong>{name(r.who)}</strong> {r.text}{r.device ? <> en <b>{data.devices.find((d) => d.id === r.device)?.name ?? "un ordenador"}</b></> : null}
+            <small className="muted"> · {ago(r.at)}</small></li>
+        ))}</ul>
+      )}
+    </section>
   );
 }
