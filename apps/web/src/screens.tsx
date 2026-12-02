@@ -73,14 +73,22 @@ function Stat({ icon, value, label }: { icon: ReactNode; value: number | string;
 
 export function DeviceList({ data, go, title, limit = Infinity }: { data: Data; go: (p: string) => void; title: string; limit?: number }) {
   const [q, setQ] = useState("");
-  const room = (d: Device) => data.groups.find((g) => g.id === d.group_id)?.name ?? "";
-  const found = data.devices.filter((d) => `${d.name} ${room(d)}`.toLocaleLowerCase("es").includes(q.trim().toLocaleLowerCase("es")));
+  // PCs in a classroom live under Aulas (with their room); here only the ones without one.
+  const loose = data.devices.filter((d) => !d.group_id), inRooms = data.devices.length - loose.length;
+  const found = loose.filter((d) => d.name.toLocaleLowerCase("es").includes(q.trim().toLocaleLowerCase("es")));
   const shown = found.slice(0, limit);
   return (
     <section className="card list-card">
       <h2>{title}</h2>
-      {data.devices.length > 8 && <input className="list-search" type="search" placeholder="Buscar por ordenador o aula" aria-label="Buscar ordenador" value={q} onChange={(e) => setQ(e.target.value)} />}
-      {data.devices.length > 0 && shown.length === 0 && <p className="muted center-text">Ningún ordenador coincide.</p>}
+      {loose.length > 8 && <input className="list-search" type="search" placeholder="Buscar ordenador" aria-label="Buscar ordenador" value={q} onChange={(e) => setQ(e.target.value)} />}
+      {loose.length > 0 && shown.length === 0 && <p className="muted center-text">Ningún ordenador coincide.</p>}
+      {data.loaded && loose.length === 0 && inRooms > 0 && (
+        <div className="empty">
+          <Monitor size={40} className="muted" />
+          <p>{inRooms === 1 ? "Tu ordenador está" : `Tus ${inRooms} ordenadores están`} en Aulas. Aquí salen los que no están en ningún aula.</p>
+          <button className="btn primary" onClick={() => go("/groups")}>Ir a Aulas</button>
+        </div>
+      )}
       {data.loaded && data.devices.length === 0 && (
         <div className="empty">
           <Monitor size={40} className="muted" />
@@ -95,7 +103,7 @@ export function DeviceList({ data, go, title, limit = Infinity }: { data: Data; 
             <PcArt online={on} />
             <span className="pc-row-main">
               <strong>{d.name}</strong>
-              <span className="pc-row-sub"><Dot on={on} /><span className={on ? "accent" : "muted"}>{on ? "Conectado" : "Desconectado"}</span><span className="muted"> • {room(d) || osShort(d, s)}</span></span>
+              <span className="pc-row-sub"><Dot on={on} /><span className={on ? "accent" : "muted"}>{on ? "Conectado" : "Desconectado"}</span><span className="muted"> • {osShort(d, s)}</span></span>
             </span>
             <ChevronRight size={20} className="muted" />
           </button>
@@ -109,7 +117,7 @@ export function DeviceList({ data, go, title, limit = Infinity }: { data: Data; 
 export function Devices({ data, go }: { data: Data; go: (p: string) => void }) {
   return (
     <>
-      <Header title="Dispositivos" sub={`${data.devices.length} ${data.devices.length === 1 ? "ordenador" : "ordenadores"}`}
+      <Header title="Dispositivos" sub={(() => { const n = data.devices.filter((d) => !d.group_id).length; return `${n} ${n === 1 ? "ordenador" : "ordenadores"} sin aula`; })()}
         right={!data.center && <button className="btn primary small" aria-label="Añadir ordenador" onClick={() => go("/add")}><Plus size={18} /><span className="only-desktop">Añadir ordenador</span></button>} />
       <DeviceList data={data} go={go} title="Mis ordenadores" />
     </>
