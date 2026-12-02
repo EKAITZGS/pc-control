@@ -49,6 +49,16 @@ export function parseSettingsPatch(raw: unknown): { patch: Record<string, unknow
   return { patch };
 }
 
+/** A new group starts from these (same values as the database defaults), so every PC in it ends up identical. */
+export const GROUP_DEFAULTS = {
+  timezone: "Europe/Madrid", locked: false, tracking: false, notify_game_start: false, notify_game_minutes: null, daily_game_limit: null,
+  allowed_from: null, allowed_to: null, notify_night: false, night_from: "23:00", night_to: "07:00", notify_unlock_attempt: true,
+  games_extra: [], games_ignored: [], games_blocked: false, games_from: null, games_to: null, notify_power_on: false, notify_power_off: false,
+  web_mode: null, web_block: ["twitch.tv", "youtube.com", "kick.com", "tiktok.com", "instagram.com"],
+  web_allow: ["google.com", "gstatic.com", "googleusercontent.com", "office.com", "microsoft365.com", "microsoftonline.com", "live.com", "sharepoint.com", "wikipedia.org"],
+  study_from: null, study_to: null,
+};
+
 // ---------- local time ----------
 
 /** Local calendar day ("YYYY-MM-DD") and minute of the day in a time zone. */
@@ -73,6 +83,7 @@ export function computePolicy(s: Settings, minute: number, gameMinutesToday: num
   const reason = s.locked ? "MANUAL" : s.allowed_from && s.allowed_to && !inWindow(minute, s.allowed_from, s.allowed_to) ? "SCHEDULE" : null;
   const study = s.web_mode === "STUDY" || (!!s.study_from && !!s.study_to && inWindow(minute, s.study_from, s.study_to));
   return { lock: reason !== null, reason, block_games: games_reason !== null, games_reason,
+    report: s.tracking || s.notify_night || !!(s.allowed_from || s.games_from || s.study_from),
     tracking: s.tracking, games_extra: s.games_extra, games_ignored: s.games_ignored,
     // Study mode (by hand or during study hours) = the parent's list plus well-known game and entertainment sites;
     // everything else stays open.
@@ -118,12 +129,20 @@ async function tickle(env: PushEnv, endpoint: string): Promise<number> {
   return res.status;
 }
 
-/** Stores the notification (history in the app) and wakes every phone the user enabled. */
-export async function notify(env: PushEnv, userId: string, deviceId: string | null, title: string, body: string) {
+/** Stores the notification (history in the app) and wakes every enabled phone of the account and its teachers
+ *  (or only `onlyUser`'s, for the test alert). */
+export async function notify(env: PushEnv, userId: string, deviceId: string | null, title: string, body: string, onlyUser?: string) {
   const res = await db(env, "notifications", { method: "POST", headers: { Prefer: "return=minimal" },
     body: JSON.stringify({ user_id: userId, device_id: deviceId, title: title.slice(0, 80), body: body.slice(0, 240) }) });
   if (!res.ok) return console.error("notification insert failed", res.status, await res.text());
-  const subs = await db(env, `push_subscriptions?user_id=eq.${userId}&select=id,endpoint`);
+  let to = [onlyUser ?? userId];
+  if (!onlyUser) {
+    const m = await db(env, `center_members?owner_id=eq.${userId}&select=member_id`);
+    if (m.ok) to = to.concat(((await m.json()) as { member_id: string }[]).map((x) => x.member_id));
+    else console.error("center members query failed", m.status);
+  }
+  // shortcut: one request per phone; past ~40 phones in a center the free Workers plan cuts them off, then batch with a queue.
+  const subs = await db(env, `push_subscriptions?user_id=in.(${to})&select=id,endpoint`);
   for (const s of subs.ok ? ((await subs.json()) as { id: string; endpoint: string }[]) : []) {
     const status = await tickle(env, s.endpoint).catch(() => 0);
     if (status === 404 || status === 410) await db(env, `push_subscriptions?id=eq.${s.id}`, { method: "DELETE" }); // phone unsubscribed

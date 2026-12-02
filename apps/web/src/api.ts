@@ -9,7 +9,11 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 export const VAPID_PUBLIC_KEY = "BKzY5s6RKmAMcqY3y5w3SBjdzPX5qJHK-0OWiai41NcmxsJxoQ4RVSnlRWVqBb8Xt8RJVteyW7QTCh0BWPnykgA";
 export const AGENT_DOWNLOAD = "https://github.com/EKAITZGS/pc-control/releases/latest";
 
-export type Device = { id: string; name: string; os_version: string | null; created_at: string };
+export type Device = { id: string; name: string; os_version: string | null; created_at: string; group_id: string | null };
+export type Member = { member_id: string; owner_id: string; name: string; center_name: string };
+export type CenterRequest = { user_id: string; email: string; center_name: string; pcs: number; status: "pending" | "approved" | "rejected"; created_at: string };
+export type Note = { id: number; device_id: string | null; title: string; body: string; created_at: string };
+export type Group = { id: string; name: string; settings: Record<string, unknown> };
 export type Status = {
   device_id: string; online: boolean; last_seen_at: string | null; cpu_percent: number | null;
   ram_used_bytes: number | null; ram_total_bytes: number | null; temperature_c: number | null; gpu_temperature_c: number | null;
@@ -67,6 +71,11 @@ const ERRORS: Record<string, string> = {
   NO_USER_SESSION: "No hay nadie con la sesión iniciada en Windows", APP_PROTECTED: "Esta aplicación está protegida y no se puede cerrar desde aquí",
   OPERATION_NOT_ALLOWED: "Actualiza el agente del PC a la última versión", INVALID_PARAMS: "Petición no válida",
   INVALID_MINUTES: "Elige entre 15 minutos y 12 horas", INVALID_TIMEZONE: "Zona horaria no válida", INVALID_WEBSITE: "Web no válida (escribe solo el dominio, p. ej. twitch.tv)",
+  ADMIN_ONLY: "Solo el administrador del centro puede hacerlo", INVALID_CODE: "Código no válido o caducado",
+  CANNOT_JOIN: "Esta cuenta ya tiene ordenadores, profesores o centro: usa una cuenta nueva",
+  NOT_APPROVED: "Tu cuenta todavía no está aprobada como centro", ALREADY_CENTER: "Tu cuenta ya es un centro", NOT_PENDING: "Esa solicitud ya estaba resuelta",
+  NOT_OWNER: "Solo el propietario puede hacerlo", INVALID_COUNT: "Indica un número de ordenadores entre 1 y 1000",
+  INVALID_USES: "Elige entre 1 y 100 ordenadores", INVALID_NAME: "Escribe un nombre de hasta 64 letras",
   APP_NOT_FOUND: "Esa aplicación ya no está en el menú Inicio del PC",
   SCREEN_UNAVAILABLE: "No se puede ver la pantalla: el PC está bloqueado o mostrando un aviso de Windows",
 };

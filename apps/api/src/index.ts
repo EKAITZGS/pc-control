@@ -1,6 +1,8 @@
 import { COMMAND_TTL_MS, CONFIRM_REQUIRED, isOperation, isUuid, parseParams, type CommandParams } from "@pc-control/protocol";
 import { isValidPublicKey, newPairingCode, normalizePairingCode, sha256Hex, verifyAgentSignature, verifyUser } from "./auth";
 import { DeviceHub } from "./device-hub";
+import { groupRoute } from "./groups";
+import { accountOf, adminOnly, centerRoute } from "./center";
 import { notify, parseSettingsPatch, PUSH_HOSTS, type PushEnv } from "./parental";
 import { isTimeZone, nextWeeklyRun } from "./schedule";
 import { db, patch, type SupabaseEnv } from "./supabase";
@@ -112,7 +114,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     const sres = await db(env, `push_subscriptions?id=eq.${id}&select=user_id,last_seen_at`);
     const [sub] = sres.ok ? ((await sres.json()) as { user_id: string; last_seen_at: string }[]) : [];
     if (!sub) return Response.json({});
-    const nres = await db(env, `notifications?user_id=eq.${sub.user_id}&created_at=gt.${encodeURIComponent(sub.last_seen_at)}&select=title,body,created_at&order=created_at.asc&limit=1`);
+    const nres = await db(env, `notifications?user_id=eq.${await accountOf(env, sub.user_id)}&created_at=gt.${encodeURIComponent(sub.last_seen_at)}&select=title,body,created_at&order=created_at.asc&limit=1`);
     const [n] = nres.ok ? ((await nres.json()) as { title: string; body: string; created_at: string }[]) : [];
     if (!n) return Response.json({});
     await db(env, `push_subscriptions?id=eq.${id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ last_seen_at: n.created_at }) });
@@ -121,9 +123,13 @@ async function route(req: Request, env: Env): Promise<Response> {
 
   // ---------- User endpoints (Supabase session) ----------
   if (!pathname.startsWith("/api/")) return err(404, "NOT_FOUND");
-  const userId = await verifyUser(req, env.SUPABASE_URL);
-  if (!userId) return err(401, "UNAUTHORIZED");
-  if (!(await env.USER_LIMITER.limit({ key: userId })).success) return err(429, "RATE_LIMITED");
+  const me = await verifyUser(req, env.SUPABASE_URL);
+  if (!me) return err(401, "UNAUTHORIZED");
+  if (!(await env.USER_LIMITER.limit({ key: me })).success) return err(429, "RATE_LIMITED");
+  // Everything below works on `userId`'s data: the center's for a teacher, with fewer rights.
+  const userId = await accountOf(env, me);
+  if (userId !== me && adminOnly(req.method, pathname)) return err(403, "ADMIN_ONLY");
+  if (pathname.startsWith("/api/center/")) return centerRoute(req, env, me, userId);
 
   if (pathname === "/api/pairing-codes" && req.method === "POST") {
     const code = newPairingCode();
@@ -143,14 +149,16 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (!PUSH_HOSTS.test(host)) return err(400, "INVALID_REQUEST");
     const id = (await sha256Hex(endpoint as string)).slice(0, 32);
     const res = await db(env, "push_subscriptions?on_conflict=id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-      body: JSON.stringify({ id, user_id: userId, endpoint, last_seen_at: new Date().toISOString() }) });
+      body: JSON.stringify({ id, user_id: me, endpoint, last_seen_at: new Date().toISOString() }) });
     if (!res.ok) throw new Error(`push subscribe failed: ${res.status} ${await res.text()}`);
     return Response.json({ id }, { status: 201 });
   }
   if (pathname === "/api/push/test" && req.method === "POST") {
-    await notify(env, userId, null, "Avisos activados", "Así te llegarán los avisos de PC CONTROL.");
+    await notify(env, userId, null, "Avisos activados", "Así te llegarán los avisos de PC CONTROL.", me);
     return new Response(null, { status: 204 });
   }
+
+  if (pathname === "/api/groups" || pathname.startsWith("/api/groups/")) return groupRoute(req, env, userId, (id) => hub(env, id));
 
   if (pathname === "/api/schedules" && req.method === "POST") return createSchedule(env, userId, (await req.json().catch(() => null)) as Record<string, unknown> | null);
   const sm = pathname.match(/^\/api\/schedules\/([^/]+)$/);
@@ -181,7 +189,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     return ((await res.json()) as unknown[]).length ? new Response(null, { status: 204 }) : err(404, "NOT_FOUND");
   }
 
-  const m = pathname.match(/^\/api\/devices\/([^/]+)(\/commands|\/metrics|\/screen|\/settings|\/usage|\/live)?$/);
+  const m = pathname.match(/^\/api\/devices\/([^/]+)(\/commands|\/metrics|\/screen|\/settings|\/usage|\/live|\/watch)?$/);
   if (!m || !isUuid(m[1])) return err(404, "NOT_FOUND");
   const deviceId = m[1];
 
@@ -203,6 +211,10 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (m[2] === "/live" && req.method === "POST") {
     if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
     return hub(env, deviceId).fetch("https://hub/live-ticket", { method: "POST" });
+  }
+  if (m[2] === "/watch" && req.method === "POST") {
+    if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
+    return hub(env, deviceId).fetch("https://hub/watch", { method: "POST" });
   }
   if (m[2] === "/screen" && req.method === "GET") {
     if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");

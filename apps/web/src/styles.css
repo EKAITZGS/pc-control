@@ -65,6 +65,10 @@ input:focus, select:focus { outline: none; border-color: var(--green); }
 .shell { min-height: 100vh; }
 .content { max-width: 640px; margin: 0 auto; padding: calc(16px + env(safe-area-inset-top)) 16px calc(100px + env(safe-area-inset-bottom)); }
 .sidebar { display: none; }
+.tabbar a { position: relative; }
+.badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--red); color: #fff; font: 700 10.5px/1 Inter, sans-serif; }
+.tabbar .badge { position: absolute; top: -4px; left: calc(50% + 5px); }
+.sidebar .badge { margin-left: auto; }
 .tabbar { position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr);
   background: rgba(11,11,11,0.94); backdrop-filter: blur(14px); border-top: 1px solid var(--border); padding: 8px 4px calc(8px + env(safe-area-inset-bottom)); }
 .tabbar a { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10.5px; color: var(--muted); padding: 2px 0; }
@@ -290,6 +294,49 @@ img.app-badge { padding: 4px; object-fit: contain; }
 @media (max-width: 360px) { .actions-grid { gap: 8px; } .action { font-size: 12px; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
 
+/* ---------- spacing between blocks ---------- */
+.stack { display: grid; gap: 28px; align-content: start; min-width: 0; }
+.dash-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 28px; align-items: start; margin-top: 8px; }
+.room-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 14px; }
+.room-grid .template { padding: 18px; }
+.room { display: grid; gap: 10px; padding: 18px; text-align: left; min-width: 0; }
+.room:hover { border-color: var(--border-strong); background: #1c1c1c; }
+.room strong { font-size: 15px; overflow-wrap: anywhere; }
+.btn.spaced { margin: 4px 0 14px; }
+.list-search { margin: 0 0 12px; }
+.apps-entry { margin-top: 14px; padding: 18px; }
+.apps-entry + .section-title, .actions-grid + .apps-entry { margin-top: 26px; }
+.section-title + .muted.small { margin-bottom: 12px; }
+ul.card.apps-list { padding: 4px 16px; }
+.pc-grid .link { text-align: left; text-decoration: none; color: var(--text); font-size: 14.5px; }
+.card.sheet-form { padding: 4px 18px 18px; margin-bottom: 22px; }
+.settings-list { margin-bottom: 4px; }
+.kv-card { margin-bottom: 18px; }
+.center-card { padding: 18px; display: grid; gap: 14px; margin-bottom: 18px; }
+.center-card h2, .center-card .sheet-form .btn { margin: 0; }
+.center-card .sheet-form { display: grid; gap: 14px; }
+.center-card label { margin: 0; }
+.center-card .apps-list small { white-space: normal; }
+.center-card .block { display: block; overflow-wrap: anywhere; }
+.two-buttons { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.two-buttons .btn { margin: 0; width: 100%; }
+.requests { margin: 8px 0 22px; }
+.push-card { margin-bottom: 14px; }
+
+/* ---------- alerts ---------- */
+.alerts-panel { padding: 18px 16px 8px; min-width: 0; }
+.panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 4px; }
+.panel-head h2 { margin: 0; }
+.alert-list { list-style: none; margin: 0; padding: 0; }
+.alert-list li + li { border-top: 1px solid var(--border); }
+.alert { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 12px; width: 100%; text-align: left; padding: 14px 2px; }
+.alert svg { grid-row: span 3; color: var(--amber); margin-top: 2px; }
+.alert strong { font-size: 14px; }
+.alert span { font-size: 13.5px; overflow-wrap: anywhere; }
+.alert.new strong::after { content: " •"; color: var(--green); }
+.alerts-page { padding: 6px 18px; }
+.only-mobile-flex { margin-bottom: 20px; }
+
 /* parental control */
 .parental-lock { display: flex; align-items: center; gap: 14px; padding: 16px; margin-top: 8px; }
 .parental-lock.locked { border-color: color-mix(in srgb, var(--red) 55%, transparent); }
@@ -327,3 +374,32 @@ img.app-badge { padding: 4px; object-fit: contain; }
 .live-wrap canvas { aspect-ratio: 16 / 9; }
 .live-badge { position: absolute; top: 8px; left: 8px; padding: 3px 8px; border-radius: 999px; background: rgba(0,0,0,.6); color: #ff4d4d; font-size: 12px; font-weight: 700; }
 .live-wait { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; color: #ccc; }
+
+/* ---------- computer layout (kept last so it wins over the phone rules above) ---------- */
+@media (min-width: 960px) {
+  .content { max-width: 1360px; }
+  .only-mobile-flex { display: none; }
+  .dash-grid { grid-template-columns: minmax(0, 1fr) 380px; }
+  .alerts-panel { position: sticky; top: 24px; max-height: calc(100vh - 48px); overflow-y: auto; }
+  .room-grid { grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 16px; }
+  ul.card.pc-grid { display: grid; }
+  .alerts-page, .center-card, .kv-card, .profile { max-width: 820px; }
+  .dash-grid .alerts-page { max-width: none; }
+  .stats + .dash-grid { margin-top: 6px; }
+
+  /* computer: classroom page with a control panel on the left and the PCs as tiles */
+  .group-layout { display: grid; grid-template-columns: 340px minmax(0, 1fr); gap: 32px; align-items: start; }
+  .group-side { position: sticky; top: 24px; }
+  .group-side .action { aspect-ratio: auto; min-height: 92px; }
+  .group-pcs .section-title { margin-top: 0; }
+  .group-pcs .btn.spaced { width: auto; }
+  ul.card.pc-grid { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 12px; padding: 0; background: none; border: 0; }
+  ul.card.pc-grid li { border: 1px solid var(--border); border-radius: 14px; background: #161616; padding: 18px 16px; min-width: 0; flex-wrap: wrap; }
+  ul.card.pc-grid li .link { overflow-wrap: anywhere; }
+
+  /* computer: all devices as a grid of cards instead of one long list */
+  .list-card { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 12px; align-content: start; }
+  .list-card > h2, .list-card > .list-search, .list-card > .empty, .list-card > p { grid-column: 1 / -1; }
+  .list-card .pc-row { border: 1px solid var(--border); border-radius: 14px; margin: 0; min-width: 0; padding: 14px; }
+  .list-card .pc-row-sub { flex-wrap: wrap; white-space: normal; }
+}

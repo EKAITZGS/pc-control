@@ -32,3 +32,19 @@ npm install
 npm run check        # tsc + tests + bundle del Worker
 cd apps/api; npx wrangler dev --persist-to C:/tmp/pcc-state
 ```
+
+## Muchos ordenadores (centros)
+
+- **Límite de PCs:** cada cuenta empieza con 3. Para subir el de una cuenta, en el editor SQL de Supabase:
+
+```sql
+update public.user_subscriptions set max_devices = 500
+where user_id = (select id from auth.users where email = 'CORREO_DE_LA_CUENTA');
+```
+
+- **Grupos (aulas):** pestaña «Grupos». Órdenes y ajustes comunes; un PC que entra toma los ajustes del grupo.
+- **Código del aula:** dentro de un grupo, un código para hasta 100 PCs, válido 8 horas y anulable. Los PCs entran en el grupo con sus ajustes.
+- **Cuenta de centro:** se solicita en Perfil y la acepta o rechaza el propietario (pestaña Alertas, con aviso en su móvil), que fija el límite de ordenadores. El propietario se da de alta una vez en SQL: `insert into public.app_admins select id from auth.users where email = 'CORREO';`
+- **Profesores:** el centro aprobado crea una invitación en Perfil (un solo uso, 48 h); el profesor la escribe en su Perfil con una cuenta sin ordenadores. Ve los PCs, las aulas y las alertas, envía órdenes y cambia ajustes; no vincula, desvincula ni gestiona grupos.
+- **Reposo:** desde el agente 0.13.0 el PC solo envía métricas mientras alguien lo tiene abierto, y actividad solo si tiene registro, horarios o aviso de noche.
+- **Orden de actualización:** 1) migraciones `20261202000000_groups.sql` , `20261202100000_group_pairing.sql`, `20261202200000_teachers.sql` y `20261202300000_center_requests.sql` (en `supabase/migrations`), 2) `npm run deploy`, 3) agente 0.13.0 en cada PC. Un agente 0.13.0 contra el servidor antiguo no enviaría métricas.

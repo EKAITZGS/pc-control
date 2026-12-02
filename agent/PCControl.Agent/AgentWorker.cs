@@ -21,6 +21,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
     volatile ClientWebSocket? _live;           // current connection, for events raised outside it
     DateTime _lastUnlockEvent = DateTime.MinValue;
     int _tick;
+    DateTime _watchUntil, _nextMetrics;          // metrics are only sent while someone has this PC open in the app
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
@@ -89,16 +90,15 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
 
         var timers = Task.Run(async () =>
         {
-            var nextMetrics = DateTime.UtcNow + MetricsEvery;
             var nextActivity = DateTime.UtcNow + MetricsEvery;
             while (!conn.IsCancellationRequested)
             {
                 await Task.Delay(HeartbeatEvery, conn.Token);
                 if (DateTime.UtcNow - lastAck > HeartbeatEvery * 2.5) { log.LogWarning("No heartbeat ack, reconnecting"); ws.Abort(); return; }
                 await SendRawAsync(ws, Heartbeat, conn.Token);
-                if (DateTime.UtcNow >= nextMetrics) { await SendAsync(ws, Envelope("METRICS_UPDATE", null, await Machine.MetricsAsync()), conn.Token); nextMetrics = DateTime.UtcNow + MetricsEvery; }
-                // Once a minute, also when tracking is off: the server uses it as its clock for schedules and limits.
-                if (DateTime.UtcNow >= nextActivity)
+                if (DateTime.UtcNow < _watchUntil && DateTime.UtcNow >= _nextMetrics) await SendMetricsAsync(ws, conn.Token);
+                // Once a minute, only when the policy asks: the server uses it as its clock for schedules and limits.
+                if (Parental.Current.Report && DateTime.UtcNow >= nextActivity)
                 {
                     var activity = Parental.Current.Tracking ? Parental.Activity() : new JsonObject { ["app"] = null, ["exe"] = null, ["game"] = false };
                     activity.Remove("pid"); activity.Remove("browser");
@@ -139,6 +139,13 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
             if ((string?)m["type"] == "LIVE")
             {
                 _liveStream?.Handle(m["payload"]?["on"]?.GetValue<bool>() == true, m["payload"]?["restart"]?.GetValue<bool>() == true);
+                return;
+            }
+            if ((string?)m["type"] == "WATCH")
+            {
+                var first = DateTime.UtcNow >= _watchUntil;
+                _watchUntil = DateTime.UtcNow + TimeSpan.FromSeconds(Math.Clamp((int?)m["payload"]?["seconds"] ?? 0, 0, 300));
+                if (first) await SendMetricsAsync(ws, ct); // fresh numbers as soon as it is opened
                 return;
             }
             if ((string?)m["type"] == "POLICY") { Parental.Apply(m["payload"]); log.LogInformation("Policy: lock={Lock} ({Reason}) games={Games} web={Web}", Parental.Current.Lock, Parental.Current.Reason, Parental.Current.BlockGames, Parental.Current.WebMode); return; }
@@ -198,6 +205,12 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
             try { await Fail(ws, commandId, ex.Message.Length > 200 ? ex.Message[..200] : ex.Message, ct); } catch { /* link gone */ }
         }
         catch (Exception ex) { log.LogWarning("Ignored bad server message: {Message}", ex.Message); }
+    }
+
+    async Task SendMetricsAsync(ClientWebSocket ws, CancellationToken ct)
+    {
+        _nextMetrics = DateTime.UtcNow + MetricsEvery;
+        await SendAsync(ws, Envelope("METRICS_UPDATE", null, await Machine.MetricsAsync()), ct);
     }
 
     /// <summary>Re-locks Windows whenever it gets unlocked while the phone keeps it locked.</summary>

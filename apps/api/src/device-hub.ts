@@ -94,6 +94,10 @@ export class DeviceHub extends DurableObject<PushEnv> {
       await this.pushPolicy();
       return new Response(null, { status: 204 });
     }
+    if (path === "/watch") { // someone is looking at this PC: it sends metrics for the next 90 s, then goes quiet again
+      this.agent()?.send(JSON.stringify({ type: "WATCH", protocol_version: 1, timestamp: new Date().toISOString(), payload: { seconds: 90 } }));
+      return new Response(null, { status: 204 });
+    }
     if (path === "/usage") return Response.json(this.usage(Number(new URL(req.url).searchParams.get("days")) || 7));
     if (path === "/disconnect") {
       this.ctx.storage.sql.exec("DELETE FROM screen");
@@ -205,6 +209,8 @@ export class DeviceHub extends DurableObject<PushEnv> {
       }
       return;
     }
+    // STATUS_UPDATE = just connected. A quiet PC sends no ACTIVITY, so changes made while it was off go out now.
+    if (msg.type === "STATUS_UPDATE") await this.pushPolicy();
     // Power on: the first STATUS_UPDATE after boot carries a small uptime. Once per boot.
     if (msg.type === "STATUS_UPDATE" && typeof msg.payload.uptime_seconds === "number" && msg.payload.uptime_seconds < 600) {
       const boot = Math.round((Date.now() - msg.payload.uptime_seconds * 1000) / 120_000); // 2-min buckets: same boot, same value

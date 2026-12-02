@@ -1,0 +1,34 @@
+plugins { id "com.android.application" }
+
+// The signing key and its passwords live outside the repo, in ~/.android (see android/README.md).
+def keyFile = new File(System.getProperty("user.home"), ".android/pc-control-release.properties")
+def key = new Properties()
+if (keyFile.exists()) keyFile.withInputStream { key.load(it) }
+
+android {
+    namespace "com.pccontrol.app"
+    compileSdk 36
+    defaultConfig {
+        applicationId "com.pccontrol.app"
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName "1.0"
+    }
+    signingConfigs {
+        release {
+            if (keyFile.exists()) {
+                storeFile file(key.storeFile); storePassword key.storePassword
+                keyAlias key.keyAlias; keyPassword key.keyPassword
+            }
+        }
+    }
+    buildTypes {
+        // Same key for debug, so an installed debug build also matches assetlinks.json (no URL bar).
+        debug { if (keyFile.exists()) signingConfig signingConfigs.release }
+        release { if (keyFile.exists()) signingConfig signingConfigs.release; minifyEnabled false }
+    }
+    compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }
+}
+
+dependencies { implementation "com.google.androidbrowserhelper:androidbrowserhelper:2.8.0" }

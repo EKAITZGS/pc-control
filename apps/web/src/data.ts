@@ -1,9 +1,18 @@
 import { useCallback, useEffect, useState } from "react";
-import { supabase, type Device, type Schedule, type Status } from "./api";
+import { api, supabase, type CenterRequest, type Device, type Group, type Member, type Note, type Schedule, type Status } from "./api";
 
 export type Data = {
   loaded: boolean;
   devices: Device[];
+  groups: Group[];
+  notes: Note[];
+  /** Set when the signed-in user is a teacher of someone else's center. */
+  center: Member | null;
+  teachers: Member[];
+  /** This account's own request to be a center. */
+  myRequest: CenterRequest | null;
+  /** Requests waiting for the platform owner; null when the signed-in user is not the owner. */
+  pending: CenterRequest[] | null;
   status: Record<string, Status>;
   schedules: Schedule[];
   ops7d: number;
@@ -15,22 +24,34 @@ export type Data = {
 /** Everything the screens show, kept live with Supabase Realtime (RLS applies to the stream too). */
 export function useData(): Data {
   const [state, setState] = useState<Omit<Data, "reload">>({
-    loaded: false, devices: [], status: {}, schedules: [], ops7d: 0, profile: null, plan: null,
+    loaded: false, devices: [], groups: [], notes: [], center: null, teachers: [], myRequest: null, pending: null, status: {}, schedules: [], ops7d: 0, profile: null, plan: null,
   });
 
   const reload = useCallback(async () => {
     const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
-    const [d, s, sc, ops, pr, pl] = await Promise.all([
-      supabase.from("devices").select("id,name,os_version,created_at").is("revoked_at", null).order("created_at"),
+    const me = (await supabase.auth.getSession()).data.session?.user.id ?? "";
+    const [d, s, sc, ops, pr, pl, gr, nt, cm, rq, ad] = await Promise.all([
+      supabase.from("devices").select("id,name,os_version,created_at,group_id").is("revoked_at", null).order("created_at"),
       supabase.from("device_status").select("*"),
       supabase.from("schedules").select("*").order("created_at", { ascending: false }),
       supabase.from("commands").select("id", { count: "exact", head: true }).gte("created_at", since),
-      supabase.from("profiles").select("display_name").maybeSingle(),
+      supabase.from("profiles").select("display_name").eq("id", me).maybeSingle(),
       supabase.from("user_subscriptions").select("plan,max_devices").maybeSingle(),
+      supabase.from("device_groups").select("id,name,settings").order("name"),
+      supabase.from("notifications").select("id,device_id,title,body,created_at").order("created_at", { ascending: false }).limit(200),
+      supabase.from("center_members").select("member_id,owner_id,name,center_name"),
+      supabase.from("center_requests").select("user_id,email,center_name,pcs,status,created_at").order("created_at"),
+      supabase.from("app_admins").select("user_id"),
     ]);
     setState({
       loaded: true,
       devices: d.data ?? [],
+      groups: (gr.data ?? []) as Group[],
+      notes: (nt.data ?? []) as Note[],
+      center: ((cm.data ?? []) as Member[]).find((x) => x.member_id === me) ?? null,
+      teachers: ((cm.data ?? []) as Member[]).filter((x) => x.owner_id === me),
+      myRequest: ((rq.data ?? []) as CenterRequest[]).find((x) => x.user_id === me) ?? null,
+      pending: ad.data?.length ? ((rq.data ?? []) as CenterRequest[]).filter((x) => x.status === "pending") : null,
       status: Object.fromEntries((s.data ?? []).map((x: Status) => [x.device_id, x])),
       schedules: (sc.data ?? []) as Schedule[],
       ops7d: ops.count ?? 0,
@@ -40,17 +61,40 @@ export function useData(): Data {
 
   useEffect(() => {
     reload();
+    // An order to a whole class changes hundreds of rows at once: reload once per burst, not once per row.
+    let pending: ReturnType<typeof setTimeout> | undefined;
+    const soon = () => { pending ??= setTimeout(() => { pending = undefined; reload(); }, 1000); };
     const ch = supabase.channel("pccontrol")
-      .on("postgres_changes", { event: "*", schema: "public", table: "device_status" }, reload)
-      .on("postgres_changes", { event: "*", schema: "public", table: "commands" }, reload)
-      .on("postgres_changes", { event: "*", schema: "public", table: "schedules" }, reload)
+      .on("postgres_changes", { event: "*", schema: "public", table: "device_status" }, soon)
+      .on("postgres_changes", { event: "*", schema: "public", table: "commands" }, soon)
+      .on("postgres_changes", { event: "*", schema: "public", table: "schedules" }, soon)
+      .on("postgres_changes", { event: "*", schema: "public", table: "notifications" }, soon)
+      .on("postgres_changes", { event: "*", schema: "public", table: "center_members" }, soon)
+      .on("postgres_changes", { event: "*", schema: "public", table: "center_requests" }, soon)
       .subscribe();
     const t = setInterval(reload, 60_000); // fallback if the realtime socket drops; also refreshes "hace X min"
-    return () => { supabase.removeChannel(ch); clearInterval(t); };
+    return () => { supabase.removeChannel(ch); clearInterval(t); clearTimeout(pending); };
   }, [reload]);
 
   return { ...state, reload };
 }
+
+/** PCs stay quiet until someone looks: while this screen is visible, asks the PC for metrics (they stop 90 s later). */
+export function useWatch(deviceId: string | undefined, online: boolean) {
+  useEffect(() => {
+    if (!deviceId || !online) return;
+    const ping = () => { if (document.visibilityState === "visible") api(`/api/devices/${deviceId}/watch`, { method: "POST" }).catch(() => {}); };
+    ping();
+    const t = setInterval(ping, 60_000);
+    document.addEventListener("visibilitychange", ping);
+    return () => { clearInterval(t); document.removeEventListener("visibilitychange", ping); };
+  }, [deviceId, online]);
+}
+
+/** Alerts newer than the last visit to the alerts screen (remembered on this phone or computer only). */
+const SEEN = "pcc-alerts-seen";
+export const lastSeenAlert = () => Number(localStorage.getItem(SEEN) ?? 0);
+export const markAlertsSeen = (id: number) => localStorage.setItem(SEEN, String(Math.max(id, lastSeenAlert())));
 
 /** Minimal hash router: #/devices/abc → ["devices", "abc"]. Keeps the phone's back button working. */
 export function useRoute(): [string[], (path: string) => void] {

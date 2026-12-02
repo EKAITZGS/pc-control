@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Ban, Bell, BookOpen, Clock, Gamepad2, Globe, Lock, LockOpen, Moon, Power, PowerOff, ShieldCheck, X } from "lucide-react";
-import { ago, api, errText, supabase, VAPID_PUBLIC_KEY } from "./api";
+import { ago, api, errText, supabase, VAPID_PUBLIC_KEY, type Group } from "./api";
 import type { Data } from "./data";
 import { Header, Sheet, Toggle } from "./ui";
 
@@ -12,47 +12,56 @@ type Settings = {
   web_mode: "BLOCK" | "STUDY" | null; web_block: string[]; web_allow: string[]; study_from: string | null; study_to: string | null;
 };
 type UsageRow = { day: string; exe: string; app: string; game: number; minutes: number };
-type Note = { id: number; title: string; body: string; created_at: string };
+type DeviceNote = { id: number; title: string; body: string; created_at: string };
 type Confirm = { title: string; text: string; patch: Partial<Settings>; danger?: boolean; ok?: string };
 
 const hm = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ""}`);
 const t5 = (t: string | null) => (t ?? "").slice(0, 5);
 const LIMITS = [30, 60, 90, 120, 180, 240];
 
-/** Parental control for one PC. Every change asks for confirmation first (Aceptar / Cancelar). */
-export function Parental({ data, id }: { data: Data; id: string }) {
-  const device = data.devices.find((d) => d.id === id);
+/** Parental control for one PC, or the shared settings of a group. Every change asks for confirmation first. */
+export function Parental({ data, id, group }: { data: Data; id: string; group?: Group }) {
+  const device = group ?? data.devices.find((d) => d.id === id);
+  const title = group ? "Ajustes del grupo" : "Control parental";
   const [s, setS] = useState<Settings | null>(null);
   const [usage, setUsage] = useState<UsageRow[]>([]);
-  const [notes, setNotes] = useState<Note[]>([]);
+  const [notes, setNotes] = useState<DeviceNote[]>([]);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [err, setErr] = useState(""), [busy, setBusy] = useState(false);
   const [win, setWin] = useState({ from: "08:00", to: "22:00" }), [night, setNight] = useState({ from: "23:00", to: "07:00" });
   const [gwin, setGwin] = useState({ from: "17:00", to: "20:00" }), [swin, setSwin] = useState({ from: "16:00", to: "19:00" });
 
   useEffect(() => {
-    supabase.from("device_settings").select("*").eq("device_id", id).single().then(({ data: row }) => {
+    const load = (row: any) => {
       if (!row) return;
       setS(row as Settings);
       if (row.allowed_from) setWin({ from: t5(row.allowed_from), to: t5(row.allowed_to) });
       if (row.games_from) setGwin({ from: t5(row.games_from), to: t5(row.games_to) });
       if (row.study_from) setSwin({ from: t5(row.study_from), to: t5(row.study_to) });
       setNight({ from: t5(row.night_from), to: t5(row.night_to) });
-    });
+    };
+    if (group) return load(group.settings);
+    supabase.from("device_settings").select("*").eq("device_id", id).single().then(({ data: row }) => load(row));
     supabase.from("notifications").select("id,title,body,created_at").eq("device_id", id).order("created_at", { ascending: false }).limit(10)
-      .then(({ data: n }) => setNotes((n ?? []) as Note[]));
+      .then(({ data: n }) => setNotes((n ?? []) as DeviceNote[]));
     api<UsageRow[]>(`/api/devices/${id}/usage?days=7`).then(setUsage).catch(() => {});
   }, [id]);
 
-  if (!device) return <><Header title="Control parental" back /><div className="card empty"><p>Ese ordenador no existe.</p></div></>;
-  if (!s) return <><Header title="Control parental" back sub={device.name} /><div className="apps-loading"><span className="spinner" /> Cargando…</div></>;
+  if (!device) return <><Header title={title} back /><div className="card empty"><p>Ese ordenador no existe.</p></div></>;
+  if (!s) return <><Header title={title} back sub={device.name} /><div className="apps-loading"><span className="spinner" /> Cargando…</div></>;
 
   async function save(patch: Partial<Settings>) {
     setBusy(true); setErr("");
     try {
       // The device's time zone is the phone's: schedules and "today" follow the family's clock.
       const tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
-      setS(await api<Settings>(`/api/devices/${id}/settings`, { method: "PATCH", body: JSON.stringify(tz !== s!.timezone ? { ...patch, timezone: tz } : patch) }));
+      const body = JSON.stringify(tz !== s!.timezone ? { ...patch, timezone: tz } : patch);
+      if (!group) setS(await api<Settings>(`/api/devices/${id}/settings`, { method: "PATCH", body }));
+      else {
+        const r = await api<{ settings: Settings; failed: number }>(`/api/groups/${group.id}/settings`, { method: "PATCH", body });
+        setS(r.settings); data.reload();
+        if (r.failed) setErr(`${r.failed} ordenadores no han recibido el cambio: vuelve a guardarlo.`);
+      }
     } catch (e) { setErr(errText((e as Error).message)); }
     setBusy(false); setConfirm(null);
   }
@@ -78,7 +87,7 @@ export function Parental({ data, id }: { data: Data; id: string }) {
 
   return (
     <>
-      <Header title="Control parental" back sub={device.name} />
+      <Header title={title} back sub={device.name} />
       {err && <p className="notice bad">{err}</p>}
 
       {/* Lock */}
@@ -97,10 +106,10 @@ export function Parental({ data, id }: { data: Data; id: string }) {
       </div>
 
       {/* Today */}
-      <h2 className="section-title">Hoy</h2>
+      {(!group || !s.tracking) && <h2 className="section-title">{group ? "Registro" : "Hoy"}</h2>}
       {!s.tracking ? <div className="card settings-list"><Row icon={<Gamepad2 size={22} />} title="Registrar apps y juegos" sub="Actívalo para ver el tiempo de uso, poner límites y recibir avisos de juego.">
         <Toggle on={false} label="Registrar apps y juegos" onChange={() => toggle("tracking", "Registrar apps y juegos", true)} /></Row></div>
-        : (
+        : !group && (
           <div className="card usage-card">
             <div className="usage-totals"><div><span className="muted">Uso total</span><strong>{hm(todayTotal)}</strong></div>
               <div><span className="muted">Jugando</span><strong>{hm(todayGames)}{s.daily_game_limit ? <small className="muted"> / {hm(s.daily_game_limit)}</small> : null}</strong></div></div>
@@ -268,7 +277,7 @@ function Row({ icon, title, sub, children }: { icon: ReactNode; title: string; s
 }
 
 /** Turns on notifications on this phone (needs the app on the home screen on iPhone). */
-function PushSetup() {
+export function PushSetup() {
   const supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   const [state, setState] = useState<"idle" | "busy" | "on" | "error">(supported && Notification.permission === "granted" ? "on" : "idle");
   const [msg, setMsg] = useState("");

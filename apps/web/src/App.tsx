@@ -1,11 +1,13 @@
 import { useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { Activity, CalendarClock, ChevronRight, House, LayoutDashboard, Monitor, Settings, User } from "lucide-react";
+import { Activity, Bell, CalendarClock, ChevronRight, House, LayoutDashboard, Monitor, Settings, User, Users } from "lucide-react";
 import { supabase } from "./api";
 import { Auth, NewPassword } from "./Auth";
-import { useData, useOnline, useRoute } from "./data";
+import { lastSeenAlert, useData, useOnline, useRoute } from "./data";
+import { Alerts } from "./Alerts";
 import { AddDevice, Automations, Dashboard, DeviceDetail, Devices, Monitoring, Profile } from "./screens";
 import { Parental } from "./Parental";
+import { GroupDetail, Groups } from "./Groups";
 import { Logo } from "./ui";
 
 export default function App() {
@@ -34,9 +36,11 @@ export default function App() {
 
 const NAV = [
   { key: "", label: "Inicio", desktop: "Dashboard", icon: House, dIcon: LayoutDashboard },
-  { key: "devices", label: "Dispositivos", desktop: "Dispositivos", icon: Monitor, dIcon: Monitor },
-  { key: "monitor", label: "Monitorización", desktop: "Monitorización", icon: Activity, dIcon: Activity },
-  { key: "automations", label: "Automat.", desktop: "Automatizaciones", icon: CalendarClock, dIcon: CalendarClock },
+  { key: "groups", label: "Aulas", desktop: "Aulas y grupos", icon: Users, dIcon: Users },
+  { key: "alerts", label: "Alertas", desktop: "Alertas", icon: Bell, dIcon: Bell },
+  { key: "devices", label: "Equipos", desktop: "Dispositivos", icon: Monitor, dIcon: Monitor },
+  { key: "monitor", label: "Monitorización", desktop: "Monitorización", icon: Activity, dIcon: Activity, wide: true },
+  { key: "automations", label: "Automat.", desktop: "Automatizaciones", icon: CalendarClock, dIcon: CalendarClock, wide: true },
   { key: "profile", label: "Perfil", desktop: "Configuración", icon: User, dIcon: Settings },
 ];
 
@@ -47,13 +51,21 @@ function Shell({ session }: { session: Session }) {
   const name = data.profile?.display_name || (session.user.email ?? "").split("@")[0];
   const active = section === "add" || section === "parental" ? "devices" : section ?? "";
 
+  const seen = lastSeenAlert();
+  const unread = data.notes.filter((n) => n.id > seen).length + (data.pending?.length ?? 0);
+  const badge = (key: string) => key === "alerts" && unread > 0 && section !== "alerts" && <b className="badge" aria-label={`${unread} sin leer`}>{unread > 99 ? "99+" : unread}</b>;
+
   let screen;
   switch (section) {
     case "devices": screen = id ? <DeviceDetail data={data} id={id} go={go} /> : <Devices data={data} go={go} />; break;
+    case "groups": screen = !id ? <Groups data={data} go={go} />
+      : route[2] === "settings" && data.groups.some((g) => g.id === id) ? <Parental key={id} data={data} id={id} group={data.groups.find((g) => g.id === id)} />
+      : <GroupDetail key={id} data={data} id={id} go={go} />; break;
     case "monitor": screen = <Monitoring data={data} id={id} go={go} />; break;
     case "automations": screen = <Automations data={data} />; break;
     case "profile": screen = <Profile data={data} session={session} name={name} />; break;
-    case "add": screen = <AddDevice data={data} go={go} />; break;
+    case "add": screen = data.center ? <Devices data={data} go={go} /> : <AddDevice data={data} go={go} />; break;
+    case "alerts": screen = <Alerts data={data} go={go} />; break;
     case "parental": screen = id ? <Parental data={data} id={id} /> : <Devices data={data} go={go} />; break;
     default: screen = <Dashboard data={data} name={name} go={go} />;
   }
@@ -64,19 +76,19 @@ function Shell({ session }: { session: Session }) {
         <Logo size={20} />
         <nav>{NAV.map((n) => (
           <a key={n.key} href={`#/${n.key}`} className={active === n.key ? "active" : ""} aria-current={active === n.key ? "page" : undefined}>
-            <n.dIcon size={20} />{n.desktop}
+            <n.dIcon size={20} />{n.desktop}{badge(n.key)}
           </a>
         ))}</nav>
         <a className="sidebar-user" href="#/profile">
           <span className="avatar">{name.slice(0, 1).toUpperCase()}</span>
-          <span className="grow"><strong>{name}</strong><small>{data.plan?.plan === "premium" ? "Plan Premium" : "Plan Free"}</small></span>
+          <span className="grow"><strong>{name}</strong><small>{data.center ? `Profesor · ${data.center.center_name}` : data.pending ? "Propietario" : data.myRequest?.status === "approved" ? "Centro educativo" : "Mi cuenta"}</small></span>
           <ChevronRight size={18} />
         </a>
       </aside>
       <main className="content">{screen}</main>
-      <nav className="tabbar">{NAV.map((n) => (
+      <nav className="tabbar">{NAV.filter((n) => !n.wide).map((n) => (
         <a key={n.key} href={`#/${n.key}`} className={active === n.key ? "active" : ""} aria-current={active === n.key ? "page" : undefined}>
-          <n.icon size={22} strokeWidth={active === n.key ? 2.4 : 1.8} /><span>{n.label}</span>
+          <n.icon size={22} strokeWidth={active === n.key ? 2.4 : 1.8} /><span>{n.label}</span>{badge(n.key)}
         </a>
       ))}</nav>
     </div>

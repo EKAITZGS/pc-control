@@ -1,0 +1,55 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { accountOf, adminOnly, centerRoute } from "../src/center";
+import { notify } from "../src/parental";
+
+const env = { SUPABASE_URL: "https://sb.test", SUPABASE_SECRET_KEY: "k", ALLOWED_ORIGIN: "x" };
+const U = "00000000-0000-0000-0000-000000000001", T = "00000000-0000-0000-0000-000000000002";
+function fake(reply: (url: string) => Response) {
+  const calls: string[] = [];
+  vi.stubGlobal("fetch", async (url: string, init: RequestInit = {}) => { calls.push(`${init.method ?? "GET"} ${url}`); return reply(String(url)); });
+  return calls;
+}
+afterEach(() => vi.unstubAllGlobals());
+
+describe("center", () => {
+  it("a teacher works on the center's account; a failed lookup never grants one", async () => {
+    fake(() => Response.json([{ owner_id: U }]));
+    expect(await accountOf(env, T)).toBe(U);
+    fake(() => Response.json([]));
+    expect(await accountOf(env, T)).toBe(T);
+    fake(() => new Response("down", { status: 500 }));
+    await expect(accountOf(env, T)).rejects.toThrow();
+  });
+  it("teachers cannot pair, unlink, manage groups or invite", () => {
+    for (const [m, p] of [["POST", "/api/pairing-codes"], ["DELETE", `/api/devices/${U}`], ["POST", "/api/groups"], ["DELETE", `/api/groups/${U}`],
+      ["POST", `/api/groups/${U}/devices`], ["POST", `/api/groups/${U}/pairing-code`], ["POST", "/api/center/invite"]])
+      expect(adminOnly(m, p), p).toBe(true);
+    for (const [m, p] of [["POST", `/api/devices/${U}/commands`], ["PATCH", `/api/devices/${U}/settings`], ["POST", `/api/groups/${U}/commands`],
+      ["PATCH", `/api/groups/${U}/settings`], ["POST", "/api/schedules"], ["POST", "/api/center/join"], ["DELETE", `/api/center/members/${T}`]])
+      expect(adminOnly(m, p), p).toBe(false);
+  });
+  it("only the administrator or the teacher themselves can remove a membership", async () => {
+    const calls = fake(() => Response.json([]));
+    const del = (id: string, me: string) => centerRoute(new Request(`https://x/api/center/members/${id}`, { method: "DELETE" }), env, me, me);
+    expect((await del(T, U)).status).toBe(404);
+    expect(calls.at(-1)).toContain(`member_id=eq.${T}&owner_id=eq.${U}`);
+    await del(T, T);
+    expect(calls.at(-1)).toContain(`member_id=eq.${T}`);
+    expect(calls.at(-1)).not.toContain("owner_id");
+  });
+  it("only approved centers invite; requests and decisions are validated and checked by the database", async () => {
+    const call = (path: string, body?: object) => centerRoute(new Request(`https://x/api/center/${path}`, { method: "POST", body: body && JSON.stringify(body) }), env, U, U);
+    fake(() => Response.json([]));
+    expect((await call("invite")).status).toBe(403);
+    const calls = fake(() => new Response("NOT_OWNER", { status: 400 }));
+    expect((await call("request", { name: "Centro", pcs: 5000 })).status).toBe(400);
+    expect((await call(`requests/${T}`, { approve: true })).status).toBe(400);
+    expect(calls).toHaveLength(0);
+    expect((await call(`requests/${T}`, { approve: true, max_devices: 600 })).status).toBe(403);
+  });
+  it("an alert is stored for the center and reaches the teachers' phones too", async () => {
+    const calls = fake((u) => u.includes("center_members") ? Response.json([{ member_id: T }]) : u.includes("push_subscriptions") ? Response.json([]) : new Response(null, { status: 201 }));
+    await notify(env, U, null, "t", "b");
+    expect(calls.some((c) => c.includes(`push_subscriptions?user_id=in.(${U},${T})`))).toBe(true);
+  });
+});

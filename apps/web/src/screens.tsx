@@ -1,16 +1,18 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
   AppWindow, CalendarClock, CalendarDays, Check, ChevronRight, Clock, Copy, Cpu, Download, Ellipsis, HardDrive, Info, LogOut,
-  MemoryStick, Monitor, MonitorPlay, Rocket, ShieldCheck, Moon, Pencil, Play, Plus, Power, RotateCw, Thermometer, Timer, Trash2,
+  MemoryStick, Monitor, MonitorPlay, Rocket, ShieldCheck, Moon, Pencil, Play, Plus, Power, RotateCw, Thermometer, Timer, Trash2, Users,
 } from "lucide-react";
 import type { Session } from "@supabase/supabase-js";
 import {
   AGENT_DOWNLOAD, DAY_SHORT, OP_LABEL, ago, api, diskTotals, errText, gb, osShort, pct, ramPct, runCommand, scheduleText, supabase,
-  type Device, type MetricPoint, type OpenApp, type Schedule,
+  type Device, type Group, type MetricPoint, type OpenApp, type Schedule,
 } from "./api";
-import type { Data } from "./data";
+import { useWatch, type Data } from "./data";
 import { Bar, Dot, Header, PcArt, Sheet, Spark, Toggle } from "./ui";
 import { LiveView, liveSupported } from "./Live";
+import { AlertList } from "./Alerts";
+import { CenterCard, CenterRequests } from "./Center";
 
 const OP_ICON = { SHUTDOWN: Power, RESTART: RotateCw, SLEEP: Moon } as const;
 
@@ -23,7 +25,7 @@ export function Dashboard({ data, name, go }: { data: Data; name: string; go: (p
       <Header
         title={<><span className="only-mobile">Hola, {name} 👋</span><span className="only-desktop">Dashboard</span></>}
         sub={<><span className="only-mobile">Tienes {n} {n === 1 ? "ordenador" : "ordenadores"}</span><span className="only-desktop">Resumen de tus ordenadores</span></>}
-        right={<button className="btn primary small" onClick={() => go("/add")}><Plus size={18} /><span className="only-desktop">Añadir ordenador</span></button>}
+        right={!data.center && <button className="btn primary small" aria-label="Añadir ordenador" onClick={() => go("/add")}><Plus size={18} /><span className="only-desktop">Añadir ordenador</span></button>}
       />
       <div className="stats">
         <Stat icon={<Monitor size={22} className="accent" />} value={n} label={n === 1 ? "Ordenador" : "Ordenadores"} />
@@ -31,7 +33,37 @@ export function Dashboard({ data, name, go }: { data: Data; name: string; go: (p
         <Stat icon={<span className="stat-dot" />} value={n - online} label={n - online === 1 ? "Desconectado" : "Desconectados"} />
         <Stat icon={<Clock size={22} className="amber" />} value={data.ops7d} label="Operaciones (7 días)" />
       </div>
-      <DeviceList data={data} go={go} title="Tus ordenadores" />
+      <CenterRequests data={data} />
+      <div className="chips only-mobile-flex">
+        <button className="chip device-chip" onClick={() => go("/monitor")}><Cpu size={16} />Monitorización</button>
+        <button className="chip device-chip" onClick={() => go("/automations")}><CalendarClock size={16} />Automatizaciones</button>
+      </div>
+      <div className="dash-grid">
+        <div className="stack">
+          {data.groups.length > 0 && (
+            <section>
+              <h2>Aulas</h2>
+              <div className="room-grid">
+                {data.groups.map((g) => {
+                  const pcs = data.devices.filter((d) => d.group_id === g.id), up = pcs.filter((d) => data.status[d.id]?.online).length;
+                  return (
+                    <button key={g.id} className="card room" onClick={() => go(`/groups/${g.id}`)}>
+                      <strong>{g.name}</strong>
+                      <span className="muted small">{up} de {pcs.length} encendidos</span>
+                      <Bar value={pcs.length ? (up / pcs.length) * 100 : 0} />
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+          )}
+          {data.groups.length === 0 && <DeviceList data={data} go={go} title="Tus ordenadores" />}
+        </div>
+        <section className="card alerts-panel">
+          <div className="panel-head"><h2>Últimas alertas</h2><button className="link" onClick={() => go("/alerts")}>Ver todas</button></div>
+          <AlertList data={data} notes={data.notes.slice(0, 8)} go={go} />
+        </section>
+      </div>
     </>
   );
 }
@@ -41,29 +73,29 @@ function Stat({ icon, value, label }: { icon: ReactNode; value: number; label: s
 }
 
 export function DeviceList({ data, go, title }: { data: Data; go: (p: string) => void; title: string }) {
+  const [q, setQ] = useState("");
+  const room = (d: Device) => data.groups.find((g) => g.id === d.group_id)?.name ?? "";
+  const shown = data.devices.filter((d) => `${d.name} ${room(d)}`.toLocaleLowerCase("es").includes(q.trim().toLocaleLowerCase("es")));
   return (
     <section className="card list-card">
       <h2>{title}</h2>
+      {data.devices.length > 8 && <input className="list-search" type="search" placeholder="Buscar por ordenador o aula" aria-label="Buscar ordenador" value={q} onChange={(e) => setQ(e.target.value)} />}
+      {data.devices.length > 0 && shown.length === 0 && <p className="muted center-text">Ningún ordenador coincide.</p>}
       {data.loaded && data.devices.length === 0 && (
         <div className="empty">
           <Monitor size={40} className="muted" />
-          <p>Todavía no has vinculado ningún ordenador.</p>
-          <button className="btn primary" onClick={() => go("/add")}><Plus size={18} /> Añadir ordenador</button>
+          <p>Todavía no hay ningún ordenador vinculado.</p>
+          {!data.center && <button className="btn primary" onClick={() => go("/add")}><Plus size={18} /> Añadir ordenador</button>}
         </div>
       )}
-      {data.devices.map((d) => {
-        const s = data.status[d.id], on = !!s?.online, disk = diskTotals(s);
+      {shown.map((d) => {
+        const s = data.status[d.id], on = !!s?.online;
         return (
           <button key={d.id} className="pc-row" onClick={() => go(`/devices/${d.id}`)}>
             <PcArt online={on} />
             <span className="pc-row-main">
               <strong>{d.name}</strong>
-              <span className="pc-row-sub"><Dot on={on} /><span className={on ? "accent" : "muted"}>{on ? "Conectado" : "Desconectado"}</span><span className="muted"> • {osShort(d, s)}</span></span>
-            </span>
-            <span className="pc-row-metrics only-desktop">
-              {[["CPU", on ? s?.cpu_percent : null], ["RAM", on ? ramPct(s) : null], ["SSD", on ? disk?.pct : null]].map(([k, v]) => (
-                <span key={k as string}><small>{k}</small><b>{pct(v as number | null)}</b>{v != null && <i />}</span>
-              ))}
+              <span className="pc-row-sub"><Dot on={on} /><span className={on ? "accent" : "muted"}>{on ? "Conectado" : "Desconectado"}</span><span className="muted"> • {room(d) || osShort(d, s)}</span></span>
             </span>
             <ChevronRight size={20} className="muted" />
           </button>
@@ -76,8 +108,8 @@ export function DeviceList({ data, go, title }: { data: Data; go: (p: string) =>
 export function Devices({ data, go }: { data: Data; go: (p: string) => void }) {
   return (
     <>
-      <Header title="Dispositivos" sub={data.plan ? `${data.devices.length} de ${data.plan.max_devices} en tu plan` : undefined}
-        right={<button className="btn primary small" onClick={() => go("/add")}><Plus size={18} /><span className="only-desktop">Añadir ordenador</span></button>} />
+      <Header title="Dispositivos" sub={data.plan ? `${data.devices.length} de ${data.plan.max_devices} en el plan` : undefined}
+        right={!data.center && <button className="btn primary small" aria-label="Añadir ordenador" onClick={() => go("/add")}><Plus size={18} /><span className="only-desktop">Añadir ordenador</span></button>} />
       <DeviceList data={data} go={go} title="Mis ordenadores" />
     </>
   );
@@ -119,6 +151,7 @@ function DeviceDetailInner({ data, device, go, confirm, setConfirm, menu, setMen
 }) {
   const s = data.status[device.id], on = !!s?.online, disk = diskTotals(s);
   const { run, busy, toast } = useCommandRunner(device, data.reload);
+  useWatch(device.id, on);
   const [apps, setApps] = useState(false);
   const [screen, setScreen] = useState(false);
   const [launch, setLaunch] = useState(false);
@@ -158,7 +191,7 @@ function DeviceDetailInner({ data, device, go, confirm, setConfirm, menu, setMen
           <MetricRow label="Almacenamiento" value={disk ? gb(disk.total) : "—"} bar={disk?.pct ?? null} side={disk ? pct(disk.pct) : ""} />
           <MetricRow label="Temperatura" value={s?.temperature_c != null ? `${Math.round(s.temperature_c)} °C` : "Sensor no disponible"} />
           {s?.system_info?.cpu_model && <p className="muted small">{s.system_info.cpu_model}</p>}
-          {!on && <p className="muted small">Los datos se actualizan cuando el ordenador está encendido y conectado.</p>}
+          <p className="muted small">El ordenador solo envía estos datos mientras lo tienes abierto.</p>
         </div>
         <button className="card apps-entry" disabled={!on} onClick={() => setApps(true)}>
           <AppWindow size={24} className="accent" />
@@ -197,7 +230,7 @@ function DeviceDetailInner({ data, device, go, confirm, setConfirm, menu, setMen
           <button className="btn" onClick={() => setConfirm(null)}>Cancelar</button>
         </Sheet>
       )}
-      {menu && <DeviceMenu device={device} onClose={() => setMenu(false)} go={go} reload={data.reload} />}
+      {menu && <DeviceMenu admin={!data.center} groups={data.groups} device={device} onClose={() => setMenu(false)} go={go} reload={data.reload} />}
     </>
   );
 }
@@ -339,8 +372,8 @@ function MetricRow({ label, value, bar, side }: { label: string; value: string; 
   );
 }
 
-function DeviceMenu({ device, onClose, go, reload }: { device: Device; onClose: () => void; go: (p: string) => void; reload: () => void }) {
-  const [step, setStep] = useState<"menu" | "rename" | "unlink">("menu");
+function DeviceMenu({ admin, device, groups, onClose, go, reload }: { admin: boolean; device: Device; groups: Group[]; onClose: () => void; go: (p: string) => void; reload: () => void }) {
+  const [step, setStep] = useState<"menu" | "rename" | "group" | "unlink">("menu");
   const [name, setName] = useState(device.name), [err, setErr] = useState("");
   async function rename(e: FormEvent) {
     e.preventDefault();
@@ -348,18 +381,26 @@ function DeviceMenu({ device, onClose, go, reload }: { device: Device; onClose: 
     if (error) return setErr(error.message);
     reload(); onClose();
   }
+  async function move(group: Group | null) {
+    try {
+      if (group) await api(`/api/groups/${group.id}/devices`, { method: "POST", body: JSON.stringify({ add: [device.id] }) });
+      else await api(`/api/groups/${device.group_id}/devices`, { method: "POST", body: JSON.stringify({ remove: [device.id] }) });
+      reload(); onClose();
+    } catch (e) { setErr(errText((e as Error).message)); }
+  }
   async function unlink() {
     try { await api(`/api/devices/${device.id}`, { method: "DELETE" }); reload(); onClose(); go("/devices"); }
     catch (e) { setErr(errText((e as Error).message)); }
   }
   return (
-    <Sheet title={step === "rename" ? "Cambiar nombre" : step === "unlink" ? `¿Desvincular ${device.name}?` : device.name} onClose={onClose}>
+    <Sheet title={step === "rename" ? "Cambiar nombre" : step === "group" ? "Grupo" : step === "unlink" ? `¿Desvincular ${device.name}?` : device.name} onClose={onClose}>
       {step === "menu" && (
         <div className="menu-list">
           <button onClick={() => { onClose(); go(`/monitor/${device.id}`); }}><Cpu size={20} />Ver monitorización</button>
           <button onClick={() => { onClose(); go(`/automations`); }}><CalendarClock size={20} />Automatizaciones</button>
-          <button onClick={() => setStep("rename")}><Pencil size={20} />Cambiar nombre</button>
-          <button className="danger-text" onClick={() => setStep("unlink")}><Trash2 size={20} />Desvincular</button>
+          {admin && <><button onClick={() => setStep("rename")}><Pencil size={20} />Cambiar nombre</button>
+          <button onClick={() => setStep("group")}><Users size={20} />Grupo: {groups.find((g) => g.id === device.group_id)?.name ?? "ninguno"}</button>
+          <button className="danger-text" onClick={() => setStep("unlink")}><Trash2 size={20} />Desvincular</button></>}
         </div>
       )}
       {step === "rename" && (
@@ -367,6 +408,16 @@ function DeviceMenu({ device, onClose, go, reload }: { device: Device; onClose: 
           <label>Nombre<input value={name} maxLength={64} required onChange={(e) => setName(e.target.value)} autoFocus /></label>
           <button className="btn primary">Guardar</button>
         </form>
+      )}
+      {step === "group" && (
+        <>
+          <p className="muted">Al entrar en un grupo, este PC toma todos sus ajustes.</p>
+          <div className="menu-list">
+            {groups.filter((g) => g.id !== device.group_id).map((g) => <button key={g.id} onClick={() => move(g)}><Users size={20} />{g.name}</button>)}
+            {device.group_id && <button onClick={() => move(null)}><Trash2 size={20} />Sacar del grupo</button>}
+            <button onClick={() => { onClose(); go("/groups"); }}><Plus size={20} />Gestionar grupos</button>
+          </div>
+        </>
       )}
       {step === "unlink" && (
         <>
@@ -387,6 +438,7 @@ export function Monitoring({ data, id, go }: { data: Data; id?: string; go: (p: 
   const [range, setRange] = useState<string>("1h");
   const [points, setPoints] = useState<MetricPoint[]>([]);
   const [err, setErr] = useState("");
+  useWatch(device?.id, !!(device && data.status[device.id]?.online));
 
   useEffect(() => {
     if (!device) return;
@@ -669,10 +721,12 @@ export function Profile({ data, session, name }: { data: Data; session: Session;
         <dl className="kv">
           <dt>Plan</dt><dd>{data.plan?.plan === "premium" ? "Premium" : "Gratuito"}</dd>
           <dt>Ordenadores</dt><dd>{data.devices.length} de {data.plan?.max_devices ?? 3}</dd>
+          <dt>Tipo</dt><dd>{data.center ? "Profesor" : data.myRequest?.status === "approved" ? "Centro educativo" : "Personal"}</dd>
           <dt>Automatizaciones</dt><dd>{data.schedules.length} de 20</dd>
           <dt>Zona horaria</dt><dd>{Intl.DateTimeFormat().resolvedOptions().timeZone}</dd>
         </dl>
       </div>
+      <CenterCard data={data} />
       <button className="btn danger-outline" onClick={() => supabase.auth.signOut()}><LogOut size={18} /> Cerrar sesión</button>
       <p className="muted small center-text">PC CONTROL · Your PC. Your Control. Anywhere.</p>
     </>

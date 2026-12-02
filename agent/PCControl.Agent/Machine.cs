@@ -56,12 +56,13 @@ public static partial class Machine
     }
 
     static (long idle, long kernel, long user)? lastCpu;
+    static long lastCpuAt;
 
     /// <summary>Average CPU use since the previous reading (≈ the whole minute between samples), so load spikes
     /// between samples are not missed. The first call measures 500 ms.</summary>
     static async Task<double?> CpuPercentAsync()
     {
-        var prev = lastCpu;
+        var prev = Environment.TickCount64 - lastCpuAt > 90_000 ? null : lastCpu; // after a quiet spell, measure now
         if (prev is null)
         {
             if (!GetSystemTimes(out var a, out var b, out var c)) return null;
@@ -71,6 +72,7 @@ public static partial class Machine
         var (i1, k1, u1) = prev.Value;
         if (!GetSystemTimes(out var i2, out var k2, out var u2)) return null;
         lastCpu = (i2, k2, u2);
+        lastCpuAt = Environment.TickCount64;
         double idle = i2 - i1, total = (k2 - k1) + (u2 - u1); // kernel time includes idle time
         return total <= 0 ? null : Math.Round(Math.Clamp((total - idle) / total * 100, 0, 100), 1);
     }

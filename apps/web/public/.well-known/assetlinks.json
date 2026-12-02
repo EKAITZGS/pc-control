@@ -1,0 +1,5 @@
+[{
+  "relation": ["delegate_permission/common.handle_all_urls"],
+  "target": { "namespace": "android_app", "package_name": "com.pccontrol.app",
+    "sha256_cert_fingerprints": ["4A:BF:FD:AD:3E:7D:E1:5A:46:D6:77:73:73:1B:6D:24:E9:4C:00:90:4F:E7:24:65:6C:B6:92:86:26:B6:73:93"] }
+}]
