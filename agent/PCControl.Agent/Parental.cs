@@ -40,36 +40,71 @@ public static class Parental
         if (prev.WebKey != next.WebKey)
         {
             WebFilter.Apply(next.WebMode, next.WebBlock ?? [], next.WebAllow ?? []);
-            webChangedAt = DateTime.Now; // Firefox only reads policies at start: restart the one already open
+            webChangedAt = DateTime.Now; // restart the browsers already open, so pages loaded before the change reload blocked
         }
     }
 
-    // Also on service start with a filter on: a Firefox opened before an agent update may predate the policies.
+    // Also on service start with a filter on: a browser opened before an agent update may predate the policies.
     static DateTime webChangedAt = current.WebMode is null ? DateTime.MinValue : DateTime.Now;
 
-    /// <summary>Closes a Firefox opened before the last website change (like its X; killed after 8 s if it asks about
-    /// tabs). It restores the session on reopen, now with the new policies. Firefox started later is left alone.</summary>
-    /// Returns what it did (for the log), or null when there was nothing to do.
-    public static async Task<string?> RestartOldFirefoxAsync()
+    /// <summary>The browsers that obey WebFilter's policies, by process name. Fixed list: the helper only ever reopens these.</summary>
+    public static readonly string[] RestartableBrowsers = ["chrome", "msedge", "brave", "firefox"];
+
+    /// <summary>Restarts every filtered browser opened before the last website change: closes it like its X (killed if it
+    /// ignores that), then reopens it in the user's session restoring its tabs, so a blocked site already open reloads blocked.
+    /// A browser started after the change is left alone. Returns what it did (for the log), or null when there was nothing.</summary>
+    public static async Task<string?> RestartOldBrowsersAsync()
     {
         if (webChangedAt == DateTime.MinValue) return null;
+        var changed = webChangedAt;
         var session = UserSession.ActiveSessionId;
-        var old = Process.GetProcessesByName("firefox").Where(p =>
-        {
-            try { return p.SessionId == session && p.StartTime < webChangedAt; } catch { return false; }
-        }).ToList();
-        if (old.Count == 0) { webChangedAt = DateTime.MinValue; return null; }
         var log = new List<string>();
-        foreach (var p in old)
-            using (p)
-                try
-                {
-                    var r = await Apps.CloseAsync(p.Id, force: false); // child processes have no window: they exit with the main one
-                    if ((string?)r["reason"] == "STILL_RUNNING") r = await Apps.CloseAsync(p.Id, force: true);
-                    if ((string?)r["reason"] != "NO_WINDOW") log.Add($"{p.Id}:{r.ToJsonString()}");
-                }
-                catch (Exception ex) { log.Add($"{p.Id}:{ex.Message}"); }
-        return $"Firefox opened before the website change restarted ({old.Count} processes) {string.Join(' ', log)}";
+        foreach (var name in RestartableBrowsers)
+        {
+            var old = Process.GetProcessesByName(name).Where(p =>
+            {
+                try { return p.SessionId == session && p.StartTime < changed; } catch { return false; }
+            }).ToList();
+            if (old.Count == 0) continue;
+            var hadWindow = false;
+            foreach (var p in old)
+                using (p)
+                    try
+                    {
+                        var r = await Apps.CloseAsync(p.Id, force: false); // child processes have no window: they exit with the main one
+                        if ((string?)r["reason"] == "NO_WINDOW") continue;
+                        hadWindow = true;
+                        if ((string?)r["reason"] == "STILL_RUNNING") await Apps.CloseAsync(p.Id, force: true);
+                    }
+                    catch (Exception ex) { log.Add($"{name}:{ex.Message}"); }
+            // Edge/Chrome can keep a windowless background process with the old pages: end what is left of the old ones.
+            await Task.Delay(1500);
+            foreach (var p in Process.GetProcessesByName(name))
+                using (p)
+                    try { if (p.SessionId == session && p.StartTime < changed) p.Kill(); } catch { /* already gone */ }
+            if (!hadWindow) continue; // only a background process: nothing the user was looking at
+            try { UserSession.Run($"reopen {name}", TimeSpan.FromSeconds(10)); log.Add($"{name}:reopened"); }
+            catch (Exception ex) { log.Add($"{name}:reopen failed {ex.Message}"); }
+        }
+        if (webChangedAt == changed) webChangedAt = DateTime.MinValue; // a newer change during the restart runs again next tick
+        return log.Count == 0 ? null : $"Browsers opened before the website change restarted: {string.Join(' ', log)}";
+    }
+
+    /// <summary>Helper side (runs as the signed-in user): starts one of the fixed browsers again, restoring its last session.</summary>
+    public static string Reopen(string name)
+    {
+        if (!RestartableBrowsers.Contains(name)) return "UNKNOWN";
+        var exe = name + ".exe";
+        string? path = null;
+        foreach (var root in new[] { Microsoft.Win32.Registry.CurrentUser, Microsoft.Win32.Registry.LocalMachine })
+        {
+            using var k = root.OpenSubKey($@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}");
+            if (k?.GetValue(null) is string v && File.Exists(v.Trim('"'))) { path = v.Trim('"'); break; }
+        }
+        if (path is null) return "NOT_FOUND";
+        // Chromium browsers reopen the tabs that were open; Firefox offers "Restore previous session" itself.
+        Process.Start(new ProcessStartInfo(path, name == "firefox" ? "" : "--restore-last-session") { UseShellExecute = false })?.Dispose();
+        return "OK";
     }
 
     static Policy Load()
