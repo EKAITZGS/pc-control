@@ -397,6 +397,7 @@ ul.card.apps-list { padding: 4px 16px; }
 .more { display: block; margin: 8px auto 0; padding: 10px; }
 .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
+@media (max-width: 520px) { .room-grid:has(.template) { grid-template-columns: 1fr; } }
 @media (min-width: 960px) {
   .content { max-width: 1360px; }
   .only-mobile-flex { display: none; }
