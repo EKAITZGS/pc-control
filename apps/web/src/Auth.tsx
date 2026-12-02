@@ -52,7 +52,7 @@ function AuthShell({ children }: { children: ReactNode }) {
             {FEATURES.map((f) => <li key={f.text}><span className="tool-icon accent"><f.icon size={18} aria-hidden /></span>{f.text}</li>)}
           </ul>
         </div>
-        <small className="muted">Agente para Windows 11 · Funciona en el móvil y en el navegador</small>
+        <small className="muted">Agente para Windows 11 · Funciona en el móvil y en el navegador · <a href="/privacidad.html">Privacidad</a></small>
         <Waves />
       </aside>
       <div className="auth-main">{children}</div>
@@ -144,6 +144,7 @@ function AuthForm({ mode, setMode }: { mode: Exclude<Mode, "welcome">; setMode: 
           {mode === "in" && <button type="button" className="link" onClick={() => setMode("up")}>Crear cuenta</button>}
           {mode !== "in" && <button type="button" className="link" onClick={() => setMode("in")}>Ya tengo cuenta</button>}
         </div>
+        <p className="muted small center-text"><a className="link" href="/privacidad.html">Política de privacidad</a></p>
       </form>
     </main>
   );
