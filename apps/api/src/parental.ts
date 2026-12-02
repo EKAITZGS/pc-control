@@ -137,8 +137,13 @@ export async function notify(env: PushEnv, userId: string, deviceId: string | nu
   if (!res.ok) return console.error("notification insert failed", res.status, await res.text());
   let to = [onlyUser ?? userId];
   if (!onlyUser) {
-    const m = await db(env, `center_members?owner_id=eq.${userId}&select=member_id`);
-    if (m.ok) to = to.concat(((await m.json()) as { member_id: string }[]).map((x) => x.member_id));
+    // Teachers only hear about PCs in their classrooms (same rule as RLS member_sees); center-wide alerts reach all.
+    const m = await db(env, `center_members?owner_id=eq.${userId}&select=member_id,all_groups,center_member_groups(group_id)`);
+    const d = deviceId ? await db(env, `devices?id=eq.${deviceId}&select=group_id`) : null;
+    const group = d?.ok ? ((await d.json()) as { group_id: string | null }[])[0]?.group_id ?? null : null;
+    if (m.ok) to = to.concat(((await m.json()) as { member_id: string; all_groups: boolean; center_member_groups: { group_id: string }[] }[])
+      .filter((x) => !deviceId || x.all_groups || (group !== null && x.center_member_groups.some((g) => g.group_id === group)))
+      .map((x) => x.member_id));
     else console.error("center members query failed", m.status);
   }
   // shortcut: one request per phone; past ~40 phones in a center the free Workers plan cuts them off, then batch with a queue.

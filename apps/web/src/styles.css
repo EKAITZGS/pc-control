@@ -425,3 +425,5 @@ ul.card.apps-list { padding: 4px 16px; }
   .list-card .pc-row { border: 1px solid var(--border); border-radius: 14px; margin: 0; min-width: 0; padding: 14px; }
   .list-card .pc-row-sub { flex-wrap: wrap; white-space: normal; }
 }
+.check-row { display: flex; align-items: center; gap: 12px; min-height: 44px; padding: 6px 0; border-bottom: 1px solid var(--border); cursor: pointer; }
+.check-row input { width: 20px; height: 20px; margin: 0; flex: none; accent-color: var(--accent, #a3ff12); }

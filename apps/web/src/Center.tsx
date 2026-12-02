@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { ago, api, errText, supabase } from "./api";
-import type { CenterRequest } from "./api";
+import type { CenterRequest, Member } from "./api";
 import type { Data } from "./data";
 import { Qr, joinLink } from "./Qr";
 import { Header, Sheet } from "./ui";
@@ -10,6 +10,13 @@ export function CenterCard({ data }: { data: Data }) {
   const [invite, setInvite] = useState<string | null>(null);
   const [code, setCode] = useState(() => new URLSearchParams(location.hash.split("?")[1] ?? "").get("code") ?? ""), [err, setErr] = useState(""), [busy, setBusy] = useState(false);
   const [remove, setRemove] = useState<{ id: string; text: string } | null>(null);
+  const [rooms, setRooms] = useState<{ t: Member; all: boolean; ids: Set<string> } | null>(null);
+  const roomsOf = (t: Member) => t.all_groups ? "Todas las aulas" : t.center_member_groups.length
+    ? t.center_member_groups.map((g) => data.groups.find((x) => x.id === g.group_id)?.name).filter(Boolean).join(", ") : "Sin aulas: no ve ningún ordenador";
+  const saveRooms = () => run(async () => {
+    await api(`/api/center/members/${rooms!.t.member_id}`, { method: "PATCH", body: JSON.stringify({ all_groups: rooms!.all, group_ids: [...rooms!.ids] }) });
+    setRooms(null);
+  });
 
   async function run(task: () => Promise<void>) {
     setBusy(true); setErr("");
@@ -31,7 +38,7 @@ export function CenterCard({ data }: { data: Data }) {
       <summary>{data.pending ? "Profesores" : "Centro educativo"}</summary>
       {data.center ? (
         <>
-          <p className="muted">Eres profesor en <b>{data.center.center_name}</b>. Ves sus ordenadores, aulas y alertas.</p>
+          <p className="muted">Eres profesor en <b>{data.center.center_name}</b>. Ves los ordenadores, aulas y alertas que el centro te ha asignado.</p>
           <button className="btn" disabled={busy} onClick={() => setRemove({ id: "", text: "¿Salir del centro?" })}>Salir del centro</button>
         </>
       ) : data.myRequest?.status !== "approved" && !data.pending ? (
@@ -57,11 +64,12 @@ export function CenterCard({ data }: { data: Data }) {
         </>
       ) : (
         <>
-          <p className="muted">Invita a profesores para que vean las aulas y las alertas. No pueden vincular, desvincular ni gestionar grupos.</p>
+          <p className="muted">Invita a profesores y elige qué aulas ve cada uno: solo verán y controlarán esos ordenadores y sus alertas. No pueden vincular, desvincular ni gestionar grupos.</p>
           {data.teachers.length > 0 && (
             <ul className="apps-list">
               {data.teachers.map((t) => (
-                <li key={t.member_id}><span className="grow">{t.name}</span>
+                <li key={t.member_id}><span className="grow">{t.name}<small className="muted"> · {roomsOf(t)}</small></span>
+                  <button className="btn small" disabled={busy} onClick={() => setRooms({ t, all: t.all_groups, ids: new Set(t.center_member_groups.map((g) => g.group_id)) })}>Aulas</button>
                   <button className="btn small" disabled={busy} onClick={() => setRemove({ id: t.member_id, text: `¿Quitar a ${t.name}?` })}>Quitar</button></li>
               ))}
             </ul>
@@ -73,6 +81,20 @@ export function CenterCard({ data }: { data: Data }) {
         </>
       )}
       {err && <p className="notice bad">{err}</p>}
+      {rooms && (
+        <Sheet title={`Aulas de ${rooms.t.name}`} onClose={() => setRooms(null)}>
+          <label className="check-row"><input type="checkbox" checked={rooms.all} onChange={(e) => setRooms({ ...rooms, all: e.target.checked })} />
+            <span><b>Todas las aulas</b><small className="muted"> · también los ordenadores del centro sin aula</small></span></label>
+          {!rooms.all && (data.groups.length ? data.groups.map((g) => (
+            <label key={g.id} className="check-row"><input type="checkbox" checked={rooms.ids.has(g.id)} onChange={(e) => {
+              const ids = new Set(rooms.ids); if (e.target.checked) ids.add(g.id); else ids.delete(g.id); setRooms({ ...rooms, ids });
+            }} /><span>{g.name}</span></label>
+          )) : <p className="muted">Todavía no hay aulas. Créalas en Aulas.</p>)}
+          <p className="muted small">Solo verá y controlará los ordenadores de las aulas marcadas, y solo recibirá sus alertas.</p>
+          <button className="btn primary" disabled={busy} onClick={saveRooms}>Guardar</button>
+          <button className="btn" onClick={() => setRooms(null)}>Cancelar</button>
+        </Sheet>
+      )}
       {remove && (
         <Sheet title={remove.text} onClose={() => setRemove(null)}>
           <p className="muted">Dejará de ver los ordenadores y las alertas del centro.</p>

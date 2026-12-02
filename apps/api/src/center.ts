@@ -15,6 +15,22 @@ export async function accountOf(env: SupabaseEnv, userId: string): Promise<strin
   return ((await res.json()) as { owner_id: string }[])[0]?.owner_id ?? userId;
 }
 
+/** Teacher scoping, same rule as RLS (`member_sees`): the owner always; a teacher only their classrooms (or all, if
+ *  the administrator ticked «todas»). Fails closed: a failed lookup throws instead of granting access. */
+export async function memberSees(env: SupabaseEnv, me: string, owner: string, groupId: string | null): Promise<boolean> {
+  if (me === owner) return true;
+  return rpcBool(env, "member_sees", { p_me: me, p_owner: owner, p_group: groupId });
+}
+
+/** Can `me` (the person signed in, not their center) use this PC? Owner of a non-revoked PC, or a teacher of its room. */
+export const canAccessDevice = (env: SupabaseEnv, me: string, deviceId: string) => rpcBool(env, "can_access_device", { p_me: me, p_device: deviceId });
+
+async function rpcBool(env: SupabaseEnv, fn: string, args: Record<string, unknown>): Promise<boolean> {
+  const res = await db(env, `rpc/${fn}`, { method: "POST", body: JSON.stringify(args) });
+  if (!res.ok) throw new Error(`${fn} failed: ${res.status} ${await res.text()}`);
+  return (await res.json()) === true;
+}
+
 /** What only the administrator may do. Teachers can watch, send orders, change settings and see alerts. */
 export function adminOnly(method: string, pathname: string): boolean {
   if (pathname === "/api/pairing-codes" || pathname === "/api/pair-requests/claim" || pathname === "/api/center/invite") return true;
@@ -116,6 +132,29 @@ export async function centerRoute(req: Request, env: SupabaseEnv & PushEnv, me: 
     const res = await db(env, `center_members?${filter}`, { method: "DELETE", headers: { Prefer: "return=representation" } });
     if (!res.ok) throw new Error(`member delete failed: ${res.status} ${await res.text()}`);
     return ((await res.json()) as unknown[]).length ? new Response(null, { status: 204 }) : err(404, "NOT_FOUND");
+  }
+  // The administrator chooses which classrooms a teacher sees: all of them, or a list of their own groups.
+  if (m && req.method === "PATCH" && isUuid(m[1])) {
+    if (me !== account) return err(403, "ADMIN_ONLY");
+    const b = (await req.json().catch(() => null)) as { all_groups?: unknown; group_ids?: unknown } | null;
+    const ids = b?.group_ids;
+    if (typeof b?.all_groups !== "boolean" || !Array.isArray(ids) || ids.length > 200 || !ids.every(isUuid)) return err(400, "INVALID_REQUEST");
+    const upd = await db(env, `center_members?member_id=eq.${m[1]}&owner_id=eq.${me}`, { method: "PATCH",
+      headers: { Prefer: "return=representation" }, body: JSON.stringify({ all_groups: b.all_groups }) });
+    if (!upd.ok) throw new Error(`member update failed: ${upd.status} ${await upd.text()}`);
+    if (!((await upd.json()) as unknown[]).length) return err(404, "NOT_FOUND");
+    // Only the administrator's own classrooms can be assigned.
+    const own = ids.length ? await db(env, `device_groups?id=in.(${[...new Set(ids)]})&user_id=eq.${me}&select=id`) : null;
+    if (own && !own.ok) throw new Error(`groups lookup failed: ${own.status}`);
+    const valid = own ? ((await own.json()) as { id: string }[]).map((g) => g.id) : [];
+    const del = await db(env, `center_member_groups?member_id=eq.${m[1]}`, { method: "DELETE" });
+    if (!del.ok) throw new Error(`member groups reset failed: ${del.status}`);
+    if (valid.length) {
+      const ins = await db(env, "center_member_groups", { method: "POST", headers: { Prefer: "return=minimal" },
+        body: JSON.stringify(valid.map((group_id) => ({ member_id: m[1], group_id }))) });
+      if (!ins.ok) throw new Error(`member groups insert failed: ${ins.status} ${await ins.text()}`);
+    }
+    return Response.json({ member_id: m[1], all_groups: b.all_groups, group_ids: valid });
   }
   return err(404, "NOT_FOUND");
 }

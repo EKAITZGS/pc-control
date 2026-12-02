@@ -212,6 +212,29 @@ try {
   await sleep(1500);
   check("closing the live view tells the PC to stop", lv()?.payload?.on === false, JSON.stringify(lv()));
 
+  // Teachers per classroom: T is a teacher of A's center. Without classrooms T sees nothing; with A's classroom T sees
+  // and controls that PC; T can never assign classrooms (admin only). Setup through the secret key like join_center does.
+  const T = await makeUser("t");
+  const svc = (path, init = {}) => fetch(`${SB}/rest/v1/${path}`, { ...init,
+    headers: { apikey: SECRET, Authorization: `Bearer ${SECRET}`, "Content-Type": "application/json", Prefer: "return=representation", ...init.headers } });
+  await svc("center_members", { method: "POST", body: JSON.stringify({ member_id: T.id, owner_id: A.id, name: "Profe e2e", center_name: "Centro e2e" }) });
+  const [room] = await json(await svc("device_groups", { method: "POST", body: JSON.stringify({ user_id: A.id, name: "Aula e2e", settings: {} }) }));
+  await svc(`devices?id=eq.${DEV}`, { method: "PATCH", body: JSON.stringify({ group_id: room.id }) });
+  check("new teacher without classrooms sees no PC (RLS)", (await json(await rest(T, `devices?id=eq.${DEV}&select=id`)))?.length === 0);
+  check("new teacher without classrooms cannot open the live view", (await api(T, `/api/devices/${DEV}/live`, { method: "POST" })).status === 404);
+  check("new teacher without classrooms cannot send orders", (await api(T, `/api/devices/${DEV}/commands`, { method: "POST", body: JSON.stringify({ operation: "GET_STATUS" }) })).status === 404);
+  check("a teacher cannot assign classrooms", (await api(T, `/api/center/members/${T.id}`, { method: "PATCH", body: JSON.stringify({ all_groups: true, group_ids: [] }) })).status === 403);
+  const asg = await api(A, `/api/center/members/${T.id}`, { method: "PATCH", body: JSON.stringify({ all_groups: false, group_ids: [room.id] }) });
+  check("the administrator assigns a classroom", asg.status === 200 && (await json(asg))?.group_ids?.[0] === room.id);
+  check("assigned teacher sees that classroom's PC (RLS)", (await json(await rest(T, `devices?id=eq.${DEV}&select=id`)))?.length === 1);
+  check("assigned teacher sees its status (RLS)", (await json(await rest(T, `device_status?device_id=eq.${DEV}&select=device_id`)))?.length === 1);
+  check("assigned teacher can open the live view", (await api(T, `/api/devices/${DEV}/live`, { method: "POST" })).status === 200);
+  await svc(`devices?id=eq.${DEV}`, { method: "PATCH", body: JSON.stringify({ group_id: null }) }); // PC leaves the classroom
+  check("PC outside the teacher's classrooms is hidden again", (await json(await rest(T, `devices?id=eq.${DEV}&select=id`)))?.length === 0
+    && (await api(T, `/api/devices/${DEV}/live`, { method: "POST" })).status === 404);
+  check("the administrator still sees the PC", (await json(await rest(A, `devices?id=eq.${DEV}&select=id`)))?.length === 1);
+  await svc(`device_groups?id=eq.${room.id}`, { method: "DELETE" });
+
   // Isolation: user B
   const bCmd = await api(B, `/api/devices/${DEV}/commands`, { method: "POST", body: JSON.stringify({ operation: "GET_STATUS" }) });
   check("user B cannot send commands to A's device", bCmd.status === 404);

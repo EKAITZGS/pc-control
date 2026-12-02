@@ -41,7 +41,7 @@ export function useData(): Data {
       supabase.from("user_subscriptions").select("plan,max_devices").maybeSingle(),
       supabase.from("device_groups").select("id,name,settings").order("name"),
       supabase.from("notifications").select("id,device_id,title,body,created_at").order("created_at", { ascending: false }).limit(200),
-      supabase.from("center_members").select("member_id,owner_id,name,center_name"),
+      supabase.from("center_members").select("member_id,owner_id,name,center_name,all_groups,center_member_groups(group_id)"),
       supabase.from("center_requests").select("user_id,email,center_name,pcs,status,created_at").order("created_at"),
       supabase.from("app_admins").select("user_id"),
     ]);
@@ -73,6 +73,7 @@ export function useData(): Data {
       .on("postgres_changes", { event: "*", schema: "public", table: "schedules" }, soon)
       .on("postgres_changes", { event: "*", schema: "public", table: "notifications" }, soon)
       .on("postgres_changes", { event: "*", schema: "public", table: "center_members" }, soon)
+      .on("postgres_changes", { event: "*", schema: "public", table: "center_member_groups" }, soon)
       .on("postgres_changes", { event: "*", schema: "public", table: "center_requests" }, soon)
       .subscribe();
     const t = setInterval(reload, 60_000); // fallback if the realtime socket drops; also refreshes "hace X min"

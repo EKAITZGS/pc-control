@@ -10,7 +10,7 @@ export const VAPID_PUBLIC_KEY = "BKzY5s6RKmAMcqY3y5w3SBjdzPX5qJHK-0OWiai41NcmxsJ
 export const AGENT_DOWNLOAD = "https://github.com/EKAITZGS/pc-control/releases/latest";
 
 export type Device = { id: string; name: string; os_version: string | null; created_at: string; group_id: string | null };
-export type Member = { member_id: string; owner_id: string; name: string; center_name: string };
+export type Member = { member_id: string; owner_id: string; name: string; center_name: string; all_groups: boolean; center_member_groups: { group_id: string }[] };
 export type CenterRequest = { user_id: string; email: string; center_name: string; pcs: number; status: "pending" | "approved" | "rejected"; created_at: string };
 export type Note = { id: number; device_id: string | null; title: string; body: string; created_at: string };
 export type Group = { id: string; name: string; settings: Record<string, unknown> };

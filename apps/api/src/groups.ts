@@ -1,5 +1,6 @@
 import { newPairingCode, sha256Hex } from "./auth";
 import { COMMAND_TTL_MS, CONFIRM_REQUIRED, isUuid, type Operation } from "@pc-control/protocol";
+import { memberSees } from "./center";
 import { GROUP_DEFAULTS, parseSettingsPatch } from "./parental";
 import { db, type SupabaseEnv } from "./supabase";
 
@@ -36,7 +37,7 @@ const members = async (env: SupabaseEnv, userId: string, groupId: string) =>
   (await rows<{ id: string }>(env, `devices?group_id=eq.${groupId}&user_id=eq.${userId}&revoked_at=is.null&select=id`)).map((d) => d.id);
 
 /** Everything under /api/groups. The secret key bypasses RLS, so every query filters by user_id. */
-export async function groupRoute(req: Request, env: SupabaseEnv, userId: string, hub: Hub): Promise<Response> {
+export async function groupRoute(req: Request, env: SupabaseEnv, userId: string, hub: Hub, me: string = userId): Promise<Response> {
   const { pathname } = new URL(req.url);
   const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   const name = typeof b?.name === "string" ? b.name.trim() : "";
@@ -52,6 +53,8 @@ export async function groupRoute(req: Request, env: SupabaseEnv, userId: string,
   const mine = `device_groups?id=eq.${m[1]}&user_id=eq.${userId}`;
   const [group] = await rows<Group>(env, `${mine}&select=*`);
   if (!group) return err(404, "NOT_FOUND");
+  // A teacher only touches the classrooms the center assigned to them (same rule as RLS: member_sees).
+  if (!(await memberSees(env, me, userId, group.id))) return err(404, "NOT_FOUND");
 
   if (!m[2] && req.method === "DELETE") { // the PCs keep the settings they have; they just leave the group
     await rows(env, mine, { method: "DELETE" });

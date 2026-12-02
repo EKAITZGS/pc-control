@@ -3,7 +3,7 @@ import { isValidPublicKey, newPairingCode, normalizePairingCode, sha256Hex, veri
 import { DeviceHub } from "./device-hub";
 import { groupRoute } from "./groups";
 import { claimPairRequest, createPairRequest, pollPairRequest } from "./pair-request";
-import { accountOf, adminOnly, centerRoute } from "./center";
+import { accountOf, adminOnly, canAccessDevice, centerRoute } from "./center";
 import { notify, parseSettingsPatch, PUSH_HOSTS, type PushEnv } from "./parental";
 import { isTimeZone, nextWeeklyRun } from "./schedule";
 import { db, patch, type SupabaseEnv } from "./supabase";
@@ -168,9 +168,9 @@ async function route(req: Request, env: Env): Promise<Response> {
     return new Response(null, { status: 204 });
   }
 
-  if (pathname === "/api/groups" || pathname.startsWith("/api/groups/")) return groupRoute(req, env, userId, (id) => hub(env, id));
+  if (pathname === "/api/groups" || pathname.startsWith("/api/groups/")) return groupRoute(req, env, userId, (id) => hub(env, id), me);
 
-  if (pathname === "/api/schedules" && req.method === "POST") return createSchedule(env, userId, (await req.json().catch(() => null)) as Record<string, unknown> | null);
+  if (pathname === "/api/schedules" && req.method === "POST") return createSchedule(env, userId, me, (await req.json().catch(() => null)) as Record<string, unknown> | null);
   const sm = pathname.match(/^\/api\/schedules\/([^/]+)$/);
   if (sm && req.method === "PATCH") {
     // Toggle on/off. Turning a weekly one back on recomputes its next run; a past one-off cannot be re-enabled.
@@ -178,7 +178,7 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (!isUuid(sm[1]) || typeof enabled !== "boolean") return err(400, "INVALID_REQUEST");
     const cur = await db(env, `schedules?id=eq.${sm[1]}&user_id=eq.${userId}&select=*`);
     const [s] = cur.ok ? ((await cur.json()) as (ScheduleRow & { next_run_at: string | null })[]) : [];
-    if (!s) return err(404, "NOT_FOUND");
+    if (!s || !(await ownsDevice(env, me, s.device_id))) return err(404, "NOT_FOUND");
     let next: string | null = null;
     if (enabled) {
       if (s.kind === "weekly") next = nextWeeklyRun(s.time_of_day!, s.days!, s.timezone, new Date())!.toISOString();
@@ -194,6 +194,9 @@ async function route(req: Request, env: Env): Promise<Response> {
   }
   if (sm && req.method === "DELETE") {
     if (!isUuid(sm[1])) return err(404, "NOT_FOUND");
+    const cur = await db(env, `schedules?id=eq.${sm[1]}&user_id=eq.${userId}&select=device_id`);
+    const [one] = cur.ok ? ((await cur.json()) as { device_id: string }[]) : [];
+    if (!one || !(await ownsDevice(env, me, one.device_id))) return err(404, "NOT_FOUND");
     const res = await db(env, `schedules?id=eq.${sm[1]}&user_id=eq.${userId}`, { method: "DELETE", headers: { Prefer: "return=representation" } });
     if (!res.ok) throw new Error(`schedule delete failed: ${res.status} ${await res.text()}`);
     return ((await res.json()) as unknown[]).length ? new Response(null, { status: 204 }) : err(404, "NOT_FOUND");
@@ -202,6 +205,8 @@ async function route(req: Request, env: Env): Promise<Response> {
   const m = pathname.match(/^\/api\/devices\/([^/]+)(\/commands|\/metrics|\/screen|\/settings|\/usage|\/live|\/watch)?$/);
   if (!m || !isUuid(m[1])) return err(404, "NOT_FOUND");
   const deviceId = m[1];
+  // One gate for every PC route: the person signed in (a teacher only for their classrooms), not just their center.
+  if (!(await ownsDevice(env, me, deviceId))) return err(404, "NOT_FOUND");
 
   if (m[2] === "/settings" && req.method === "PATCH") {
     const parsed = parseSettingsPatch(await req.json().catch(() => null));
@@ -215,23 +220,18 @@ async function route(req: Request, env: Env): Promise<Response> {
     return Response.json(row);
   }
   if (m[2] === "/usage" && req.method === "GET") {
-    if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
     return hub(env, deviceId).fetch(`https://hub/usage?days=${Number(new URL(req.url).searchParams.get("days")) || 7}`);
   }
   if (m[2] === "/live" && req.method === "POST") {
-    if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
     return hub(env, deviceId).fetch("https://hub/live-ticket", { method: "POST" });
   }
   if (m[2] === "/watch" && req.method === "POST") {
-    if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
     return hub(env, deviceId).fetch("https://hub/watch", { method: "POST" });
   }
   if (m[2] === "/screen" && req.method === "GET") {
-    if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
     return hub(env, deviceId).fetch("https://hub/screen");
   }
   if (m[2] === "/metrics" && req.method === "GET") {
-    if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
     const range = new URL(req.url).searchParams.get("range");
     return hub(env, deviceId).fetch(`https://hub/metrics?range=${["15m", "1h", "6h", "24h", "7d", "30d"].includes(range ?? "") ? range : "1h"}`);
   }
@@ -256,22 +256,20 @@ async function route(req: Request, env: Env): Promise<Response> {
     if ((CONFIRM_REQUIRED.includes(operation) || (params && "force" in params && params.force)) && b?.confirm !== true) return err(400, "CONFIRMATION_REQUIRED");
     const idem = req.headers.get("Idempotency-Key");
     if (idem !== null && !/^[\w-]{8,64}$/.test(idem)) return err(400, "INVALID_IDEMPOTENCY_KEY");
-    return createCommand(env, userId, deviceId, operation, { idem, params });
+    return createCommand(env, userId, deviceId, operation, { idem, params, actor: me });
   }
 
   return err(405, "METHOD_NOT_ALLOWED");
 }
 
-// Ownership check: the secret key bypasses RLS, so this filter is the authorization.
-async function ownsDevice(env: Env, userId: string, deviceId: string): Promise<boolean> {
-  const own = await db(env, `devices?id=eq.${deviceId}&user_id=eq.${userId}&revoked_at=is.null&select=id`);
-  return own.ok && ((await own.json()) as unknown[]).length > 0;
-}
+// Authorization: the secret key bypasses RLS, so this is the check. `who` is a person: the owner, or a teacher (only
+// the PCs of the classrooms assigned to them). Same SQL rule as RLS (member_sees); fails closed.
+const ownsDevice = (env: Env, who: string, deviceId: string) => canAccessDevice(env, who, deviceId);
 
 /** Records the order, hands it to the device's Durable Object, returns the order with its new status. */
 async function createCommand(env: Env, userId: string, deviceId: string, operation: string,
-  opts: { idem?: string | null; scheduleId?: string; params?: CommandParams }): Promise<Response> {
-  if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
+  opts: { idem?: string | null; scheduleId?: string; params?: CommandParams; actor?: string }): Promise<Response> {
+  if (!(await ownsDevice(env, opts.actor ?? userId, deviceId))) return err(404, "NOT_FOUND");
   const ins = await db(env, "commands", {
     method: "POST", headers: { Prefer: "return=representation" },
     body: JSON.stringify({
@@ -295,7 +293,7 @@ async function createCommand(env: Env, userId: string, deviceId: string, operati
 const SCHEDULE_OPS = ["SHUTDOWN", "RESTART", "SLEEP"];
 const MAX_SCHEDULES_PER_USER = 20;
 
-async function createSchedule(env: Env, userId: string, b: Record<string, unknown> | null): Promise<Response> {
+async function createSchedule(env: Env, userId: string, me: string, b: Record<string, unknown> | null): Promise<Response> {
   const deviceId = b?.device_id, operation = b?.operation, kind = b?.kind;
   if (!isUuid(deviceId) || typeof operation !== "string" || !SCHEDULE_OPS.includes(operation)) return err(400, "INVALID_REQUEST");
   const tz = b?.timezone ?? "Europe/Madrid";
@@ -314,7 +312,7 @@ async function createSchedule(env: Env, userId: string, b: Record<string, unknow
     Object.assign(row, { time_of_day: time, days: uniq, next_run_at: nextWeeklyRun(time, uniq, tz, new Date())!.toISOString() });
   } else return err(400, "INVALID_KIND");
 
-  if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
+  if (!(await ownsDevice(env, me, deviceId))) return err(404, "NOT_FOUND");
   const count = await db(env, `schedules?user_id=eq.${userId}&select=id`, { headers: { Prefer: "count=exact", Range: "0-0" } });
   if (Number(count.headers.get("Content-Range")?.split("/")[1] ?? 0) >= MAX_SCHEDULES_PER_USER) return err(403, "SCHEDULE_LIMIT");
 

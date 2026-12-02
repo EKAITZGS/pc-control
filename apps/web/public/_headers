@@ -1,0 +1,7 @@
+# Workers Static Assets: security headers for the web app (the API under /api/* is answered by the Worker itself).
+# frame-ancestors 'none' stops other sites from framing the app (clickjacking on "Apagar").
+/*
+  Content-Security-Policy: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self' wss://pc-control-api.ekaitzmartinezm.workers.dev https://pwpivkgtgcrtkgzukitj.supabase.co wss://pwpivkgtgcrtkgzukitj.supabase.co; worker-src 'self'; manifest-src 'self'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'; object-src 'none'
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+  Permissions-Policy: camera=(), microphone=(), geolocation=()
