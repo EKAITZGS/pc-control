@@ -42,6 +42,26 @@ export async function centerRoute(req: Request, env: SupabaseEnv & PushEnv, me: 
     return Response.json({ code, expires_at }, { status: 201 });
   }
 
+  // Read-only view of an approved center's PCs, for the platform owner's support. Never other accounts, never orders.
+  const ov = pathname.match(/^\/api\/center\/overview\/([^/]+)$/);
+  if (ov && req.method === "GET" && isUuid(ov[1])) {
+    const owner = await db(env, `app_admins?user_id=eq.${me}&select=user_id`);
+    if (!owner.ok) throw new Error(`owner lookup failed: ${owner.status}`);
+    if (!((await owner.json()) as unknown[]).length) return err(403, "NOT_OWNER");
+    const ok = await db(env, `center_requests?user_id=eq.${ov[1]}&status=eq.approved&select=center_name`);
+    if (!ok.ok) throw new Error(`center lookup failed: ${ok.status}`);
+    const center = ((await ok.json()) as { center_name: string }[])[0];
+    if (!center) return err(404, "NOT_FOUND");
+    const [pcs, rooms] = await Promise.all([
+      db(env, `devices?user_id=eq.${ov[1]}&revoked_at=is.null&select=id,name,group_id,device_status(online,last_seen_at)&order=name&limit=1000`),
+      db(env, `device_groups?user_id=eq.${ov[1]}&select=id,name&order=name`),
+    ]);
+    if (!pcs.ok || !rooms.ok) throw new Error(`overview failed: ${pcs.status} ${rooms.status}`);
+    type Row = { id: string; name: string; group_id: string | null; device_status: { online: boolean; last_seen_at: string | null } | { online: boolean; last_seen_at: string | null }[] | null };
+    const devices = ((await pcs.json()) as Row[]).map((d) => { const st = Array.isArray(d.device_status) ? d.device_status[0] : d.device_status; return { id: d.id, name: d.name, group_id: d.group_id, online: !!st?.online, last_seen_at: st?.last_seen_at ?? null }; });
+    return Response.json({ center: center.center_name, devices, groups: await rooms.json() });
+  }
+
   if (pathname === "/api/center/join" && req.method === "POST") {
     const code = normalizePairingCode(((await req.json().catch(() => null)) as { code?: unknown } | null)?.code);
     if (!code) return err(400, "INVALID_CODE");

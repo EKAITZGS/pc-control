@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from "react";
-import { api, errText, supabase } from "./api";
+import { useEffect, useState, type FormEvent } from "react";
+import { ago, api, errText, supabase } from "./api";
 import type { CenterRequest } from "./api";
 import type { Data } from "./data";
 import { Qr, joinLink } from "./Qr";
@@ -43,6 +43,7 @@ export function CenterCard({ data }: { data: Data }) {
               <p className="muted">{data.myRequest ? "La solicitud no se aceptó. Puedes enviarla de nuevo." : "Para gestionar un centro (muchos ordenadores y profesores), solicítalo aquí."}</p>
               <form className="sheet-form" onSubmit={ask}>
                 <label>Nombre del centro<input name="name" maxLength={80} required /></label>
+                <p className="muted small">Al aceptar, el propietario de la app podrá ver tus ordenadores (solo verlos) para darte soporte.</p>
                 <button className="btn primary" disabled={busy}>Solicitar cuenta de centro</button>
               </form>
             </>
@@ -117,7 +118,7 @@ function RequestRow({ r, reload }: { r: CenterRequest; reload: () => void }) {
 const STATE = { pending: "Pendiente", approved: "Aprobado", rejected: "Rechazado" };
 
 /** Owner-only screen: always reachable, even with nothing to decide. */
-export function Admin({ data }: { data: Data }) {
+export function Admin({ data, go }: { data: Data; go: (p: string) => void }) {
   const done = data.requests.filter((r) => r.status !== "pending");
   return (
     <>
@@ -128,11 +129,41 @@ export function Admin({ data }: { data: Data }) {
           <h2>Resueltas</h2>
           <ul className="apps-list">
             {done.map((r) => (
-              <li key={r.user_id}><span className="grow">{r.center_name}<small className="muted block">{r.email}</small></span><small className={r.status === "approved" ? "accent" : "muted"}>{STATE[r.status]}</small></li>
+              <li key={r.user_id}><span className="grow">{r.center_name}<small className="muted block">{r.email}</small></span>
+                {r.status === "approved" ? <button className="btn small" onClick={() => go(`/admin/${r.user_id}`)}>Ver ordenadores</button> : <small className="muted">{STATE[r.status]}</small>}</li>
             ))}
           </ul>
         </section>
       )}
+    </>
+  );
+}
+
+type Overview = { center: string; groups: { id: string; name: string }[]; devices: { id: string; name: string; group_id: string | null; online: boolean; last_seen_at: string | null }[] };
+
+/** Owner-only, read-only: the PCs of an approved center, by classroom. */
+export function CenterView({ id, go }: { id: string; go: (p: string) => void }) {
+  const [o, setO] = useState<Overview | null>(null), [err, setErr] = useState("");
+  useEffect(() => { api<Overview>(`/api/center/overview/${id}`).then(setO).catch((e) => setErr(errText((e as Error).message))); }, [id]);
+  const rooms = o ? [...o.groups, { id: "", name: "Sin aula" }].map((g) => ({ ...g, pcs: o.devices.filter((d) => (d.group_id ?? "") === g.id) })).filter((g) => g.pcs.length) : [];
+  return (
+    <>
+      <Header title={o?.center ?? "Centro"} back sub={o ? `${o.devices.length} ordenadores · solo lectura` : undefined} />
+      {err && <p className="notice bad">{err}</p>}
+      {!o && !err && <p className="muted center-text">Cargando…</p>}
+      {rooms.map((g) => (
+        <details key={g.id} className="card fold">
+          <summary>{g.name} <span className="muted">· {g.pcs.filter((d) => d.online).length} de {g.pcs.length} encendidos</span></summary>
+          <ul className="apps-list">
+            {g.pcs.map((d) => (
+              <li key={d.id}><span className="grow">{d.name}</span>
+                <small className={d.online ? "accent" : "muted"}>{d.online ? "Conectado" : d.last_seen_at ? ago(d.last_seen_at) : "Nunca"}</small></li>
+            ))}
+          </ul>
+        </details>
+      ))}
+      {o && !o.devices.length && <p className="muted center-text">Este centro aún no tiene ordenadores.</p>}
+      <button className="btn" onClick={() => go("/admin")}>Volver</button>
     </>
   );
 }

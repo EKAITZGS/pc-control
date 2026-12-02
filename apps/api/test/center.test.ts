@@ -53,4 +53,16 @@ describe("center", () => {
     await notify(env, U, null, "t", "b");
     expect(calls.some((c) => c.includes(`push_subscriptions?user_id=in.(${U},${T})`))).toBe(true);
   });
+  it("only the owner sees an approved center's PCs, read-only", async () => {
+    const get = (me: string) => centerRoute(new Request(`https://x/api/center/overview/${T}`), env, me, me);
+    fake(() => Response.json([]));
+    expect((await get(U)).status).toBe(403); // not an owner
+    fake((u) => u.includes("app_admins") ? Response.json([{ user_id: U }]) : Response.json([]));
+    expect((await get(U)).status).toBe(404); // not an approved center
+    const calls = fake((u) => u.includes("app_admins") ? Response.json([{ user_id: U }]) : u.includes("center_requests") ? Response.json([{ center_name: "IES" }]) : Response.json([]));
+    const out = (await (await get(U)).json()) as { center: string };
+    expect(out.center).toBe("IES");
+    expect(calls.every((c) => c.startsWith("GET"))).toBe(true);
+    expect(calls.some((c) => c.includes(`devices?user_id=eq.${T}`))).toBe(true);
+  });
 });

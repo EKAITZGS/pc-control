@@ -5,7 +5,7 @@ import { supabase } from "./api";
 import { Auth, NewPassword } from "./Auth";
 import { lastSeenAlert, useData, useOnline, useRoute } from "./data";
 import { Alerts } from "./Alerts";
-import { Admin } from "./Center";
+import { Admin, CenterView } from "./Center";
 import { LinkPc } from "./Link";
 import { AddDevice, Automations, Dashboard, DeviceDetail, Devices, Monitoring, Profile } from "./screens";
 import { Parental } from "./Parental";
@@ -72,7 +72,7 @@ function Shell({ session }: { session: Session }) {
     case "join": case "profile": screen = <Profile data={data} session={session} name={name} />; break;
     case "add": screen = data.center ? <Devices data={data} go={go} /> : <AddDevice data={data} go={go} />; break;
     case "link": screen = <LinkPc data={data} go={go} />; break;
-    case "admin": screen = data.pending !== null ? <Admin data={data} /> : <Dashboard data={data} name={name} go={go} />; break;
+    case "admin": screen = data.pending !== null ? (id ? <CenterView id={id} go={go} /> : <Admin data={data} go={go} />) : <Dashboard data={data} name={name} go={go} />; break;
     case "alerts": screen = <Alerts data={data} go={go} />; break;
     case "parental": screen = id ? <Parental data={data} id={id} /> : <Devices data={data} go={go} />; break;
     default: screen = <Dashboard data={data} name={name} go={go} />;
