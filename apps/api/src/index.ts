@@ -4,7 +4,7 @@ import { DeviceHub } from "./device-hub";
 import { groupRoute } from "./groups";
 import { claimPairRequest, createPairRequest, pollPairRequest } from "./pair-request";
 import { accountOf, adminOnly, audit, canAccessDevice, centerRoute } from "./center";
-import { notify, parseSettingsPatch, PUSH_HOSTS, type PushEnv } from "./parental";
+import { lockPatch, notify, parseSettingsPatch, PUSH_HOSTS, type PushEnv } from "./parental";
 import { isTimeZone, nextWeeklyRun } from "./schedule";
 import { db, patch, type SupabaseEnv } from "./supabase";
 
@@ -211,8 +211,16 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (m[2] === "/settings" && req.method === "PATCH") {
     const parsed = parseSettingsPatch(await req.json().catch(() => null));
     if ("error" in parsed) return err(400, parsed.error);
+    let lockedBy: string | null = null;
+    if ("locked" in parsed.patch) {
+      const cur = await db(env, `device_settings?device_id=eq.${deviceId}&user_id=eq.${userId}&select=locked_by`);
+      if (!cur.ok) throw new Error(`settings lookup failed: ${cur.status}`);
+      lockedBy = ((await cur.json()) as { locked_by: string | null }[])[0]?.locked_by ?? null;
+    }
+    const guarded = lockPatch(parsed.patch, lockedBy, me, userId);
+    if ("error" in guarded) return err(403, guarded.error);
     const res = await db(env, `device_settings?device_id=eq.${deviceId}&user_id=eq.${userId}&select=*,devices(name)`, {
-      method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ ...parsed.patch, updated_at: new Date().toISOString() }) });
+      method: "PATCH", headers: { Prefer: "return=representation" }, body: JSON.stringify({ ...guarded.patch, updated_at: new Date().toISOString() }) });
     if (!res.ok) throw new Error(`settings update failed: ${res.status} ${await res.text()}`);
     const [row] = (await res.json()) as unknown[];
     if (!row) return err(404, "NOT_FOUND");

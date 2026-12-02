@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { api, supabase, type CenterRequest, type Device, type Group, type Member, type Note, type Schedule, type Status } from "./api";
+import { api, supabase, TERMS, type CenterRequest, type Device, type Group, type Member, type Note, type OrgKind, type Schedule, type Status, type Terms } from "./api";
 
 export type Data = {
   loaded: boolean;
@@ -23,6 +23,13 @@ export type Data = {
   reload: () => void;
 };
 
+/** The kind of account being used: a teacher/manager inherits it from their organization; a request counts only once approved. */
+export function orgOf(d: Data): "personal" | OrgKind {
+  if (d.center) return d.center.org_kind ?? "center";
+  return d.myRequest?.status === "approved" ? d.myRequest.kind ?? "center" : "personal";
+}
+export const termsOf = (d: Data): Terms => TERMS[orgOf(d)];
+
 /** Everything the screens show, kept live with Supabase Realtime (RLS applies to the stream too). */
 export function useData(): Data {
   const [state, setState] = useState<Omit<Data, "reload">>({
@@ -41,8 +48,8 @@ export function useData(): Data {
       supabase.from("user_subscriptions").select("plan,max_devices").maybeSingle(),
       supabase.from("device_groups").select("id,name,settings").order("name"),
       supabase.from("notifications").select("id,device_id,title,body,created_at").order("created_at", { ascending: false }).limit(200),
-      supabase.from("center_members").select("member_id,owner_id,name,center_name,all_groups,center_member_groups(group_id)"),
-      supabase.from("center_requests").select("user_id,email,center_name,pcs,status,created_at").order("created_at"),
+      supabase.from("center_members").select("member_id,owner_id,name,center_name,org_kind,all_groups,center_member_groups(group_id)"),
+      supabase.from("center_requests").select("user_id,email,center_name,pcs,kind,status,created_at").order("created_at"),
       supabase.from("app_admins").select("user_id"),
     ]);
     setState({

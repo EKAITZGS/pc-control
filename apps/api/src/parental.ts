@@ -49,6 +49,18 @@ export function parseSettingsPatch(raw: unknown): { patch: Record<string, unknow
   return { patch };
 }
 
+/**
+ * Whoever locks owns the lock: only they or the administrator (`account`) can unlock it. Locking again by someone else
+ * takes the lock over. Returns the patch to save (with `locked_by`) or LOCKED_BY_OTHER. Patches without `locked` pass as-is.
+ */
+export function lockPatch(patch: Record<string, unknown>, lockedBy: string | null | undefined, me: string, account: string):
+  { patch: Record<string, unknown> } | { error: "LOCKED_BY_OTHER" } {
+  if (!("locked" in patch)) return { patch };
+  if (patch.locked === true) return { patch: { ...patch, locked_by: me } };
+  if (lockedBy && lockedBy !== me && me !== account) return { error: "LOCKED_BY_OTHER" };
+  return { patch: { ...patch, locked_by: null } };
+}
+
 /** A new group starts from these (same values as the database defaults), so every PC in it ends up identical. */
 export const GROUP_DEFAULTS = {
   timezone: "Europe/Madrid", locked: false, tracking: false, notify_game_start: false, notify_game_minutes: null, daily_game_limit: null,

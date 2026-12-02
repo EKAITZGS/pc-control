@@ -20,7 +20,7 @@ export function LinkPc({ data, go }: { data: Data; go: (p: string) => void }) {
     catch (e) { setErr(errText((e as Error).message)); }
     setBusy(false);
   }
-  if (data.center) return <><Header title="Vincular ordenador" back /><p className="notice bad">Solo el administrador del centro puede vincular ordenadores.</p></>;
+  if (data.center) return <><Header title="Vincular ordenador" back /><p className="notice bad">Solo el administrador de la organización puede vincular ordenadores.</p></>;
   return (
     <>
       <Header title="Vincular ordenador" back />
@@ -32,9 +32,9 @@ export function LinkPc({ data, go }: { data: Data; go: (p: string) => void }) {
           <>
             <p className="muted">Vas a vincular a tu cuenta el ordenador que muestra este QR.</p>
             {data.groups.length > 0 && (
-              <label className="sheet-form">Aula (opcional)
+              <label className="sheet-form">Grupo (opcional)
                 <select value={group} onChange={(e) => setGroup(e.target.value)}>
-                  <option value="">Sin aula</option>
+                  <option value="">Sin grupo</option>
                   {data.groups.map((g) => <option key={g.id} value={g.id}>{g.name}</option>)}
                 </select>
               </label>

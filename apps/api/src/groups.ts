@@ -1,7 +1,7 @@
 import { newPairingCode, sha256Hex } from "./auth";
 import { COMMAND_TTL_MS, CONFIRM_REQUIRED, isUuid, type Operation } from "@pc-control/protocol";
 import { memberSees } from "./center";
-import { GROUP_DEFAULTS, parseSettingsPatch } from "./parental";
+import { GROUP_DEFAULTS, lockPatch, parseSettingsPatch } from "./parental";
 import { db, type SupabaseEnv } from "./supabase";
 
 type Hub = (deviceId: string) => { fetch(url: string, init?: RequestInit): Promise<Response> };
@@ -64,10 +64,13 @@ export async function groupRoute(req: Request, env: SupabaseEnv, userId: string,
   if (m[2] === "/settings" && req.method === "PATCH") {
     const parsed = parseSettingsPatch(b);
     if ("error" in parsed) return err(400, parsed.error);
-    const settings = { ...group.settings, ...parsed.patch };
+    // A classroom/department lock belongs to whoever set it: only they or the administrator undo it.
+    const guarded = lockPatch(parsed.patch, group.settings.locked_by as string | null | undefined, me, userId);
+    if ("error" in guarded) return err(403, guarded.error);
+    const settings = { ...group.settings, ...guarded.patch };
     await rows(env, mine, { method: "PATCH", body: JSON.stringify({ settings }) });
     // Only what changed is copied, so a per-PC exception on another setting survives.
-    const result = await applySettings(env, userId, hub, await members(env, userId, group.id), parsed.patch);
+    const result = await applySettings(env, userId, hub, await members(env, userId, group.id), guarded.patch);
     return Response.json({ settings, ...result });
   }
 

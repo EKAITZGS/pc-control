@@ -1,11 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import {
   Activity, Bell, CalendarClock, ChevronRight, GraduationCap, House, Monitor, MonitorPlay, ShieldCheck, User, Users, type LucideIcon,
 } from "lucide-react";
-import { supabase } from "./api";
+import { api, supabase, type Terms } from "./api";
 import { Auth, NewPassword } from "./Auth";
-import { lastSeenAlert, useData, useOnline, useRoute, type Data } from "./data";
+import { lastSeenAlert, termsOf, useData, useOnline, useRoute, type Data } from "./data";
 import { Alerts } from "./Alerts";
 import { Admin, CenterCard, CenterView } from "./Center";
 import { LinkPc } from "./Link";
@@ -48,11 +48,11 @@ function roleOf(data: Data): Role {
   return { center: !!data.center || centerAdmin, centerAdmin, owner: data.pending !== null };
 }
 
-function sections(r: Role): { title: string; items: Item[] }[] {
+function sections(r: Role, t: Terms): { title: string; items: Item[] }[] {
   const out = [{
     title: "Workspace", items: [
       { key: "", label: "Inicio", icon: House },
-      ...(r.center ? [{ key: "groups", label: "Aulas", icon: Users }] : []),
+      ...(r.center ? [{ key: "groups", label: t.groups, short: t.groups.length > 8 ? "Grupos" : undefined, icon: Users }] : []),
       { key: "devices", label: "Equipos", icon: Monitor },
       { key: "remote", label: "Control remoto", short: "Control", icon: MonitorPlay },
       { key: "monitor", label: "Monitorización", icon: Activity },
@@ -60,7 +60,7 @@ function sections(r: Role): { title: string; items: Item[] }[] {
       { key: "alerts", label: "Alertas", icon: Bell },
     ],
   }];
-  if (r.centerAdmin) out.push({ title: "Centro", items: [{ key: "teachers", label: "Profesores", icon: GraduationCap }] });
+  if (r.centerAdmin) out.push({ title: t.org, items: [{ key: "teachers", label: t.members, icon: GraduationCap }] });
   if (r.owner) out.push({ title: "Plataforma", items: [{ key: "admin", label: "Administración", short: "Admin", icon: ShieldCheck }] });
   return out;
 }
@@ -80,8 +80,19 @@ function Shell({ session }: { session: Session }) {
   const name = data.profile?.display_name || (session.user.email ?? "").split("@")[0];
   const active = section === "add" || section === "parental" || section === "link" ? "devices" : section === "join" ? "profile" : section ?? "";
 
-  const role = roleOf(data);
-  const nav = sections(role);
+  const role = roleOf(data), t = termsOf(data);
+  const nav = sections(role, t);
+  // The organization chosen at sign-up is sent once, on the first sign-in (it needed a session); then the wish is cleared.
+  const sent = useRef(false);
+  useEffect(() => {
+    const m = session.user.user_metadata as { requested_kind?: string; org_name?: string };
+    if (sent.current || !data.loaded || !m.requested_kind || !m.org_name || data.myRequest || data.center) return;
+    sent.current = true;
+    api("/api/center/request", { method: "POST", body: JSON.stringify({ name: m.org_name, kind: m.requested_kind }) })
+      .then(() => supabase.auth.updateUser({ data: { requested_kind: null, org_name: null } }))
+      .then(() => data.reload())
+      .catch(() => { sent.current = false; });
+  }, [data.loaded, data.myRequest, data.center, session]);
   const all: Item[] = [...nav.flatMap((s) => s.items), { key: "profile", label: "Perfil", icon: User }];
   const tabs = mobileKeys(role).map((k) => all.find((i) => i.key === k)).filter((i): i is Item => !!i);
   const seen = lastSeenAlert();
@@ -90,7 +101,7 @@ function Shell({ session }: { session: Session }) {
     const n = key === "alerts" ? unread : key === "admin" ? data.pending?.length ?? 0 : 0;
     return n > 0 && section !== key && <b className="badge" aria-label={`${n} pendientes`}>{n > 99 ? "99+" : n}</b>;
   };
-  const account = data.center ? `Profesor · ${data.center.center_name}` : role.centerAdmin ? data.myRequest?.center_name ?? "Centro educativo"
+  const account = data.center ? `${t.member[0].toUpperCase()}${t.member.slice(1)} · ${data.center.center_name}` : role.centerAdmin ? data.myRequest?.center_name ?? t.org
     : role.owner ? "Propietario" : "Espacio personal";
 
   let screen;
@@ -102,7 +113,7 @@ function Shell({ session }: { session: Session }) {
     case "remote": screen = <Remote data={data} go={go} />; break;
     case "monitor": screen = <Monitoring data={data} id={id} go={go} />; break;
     case "automations": screen = <Automations data={data} />; break;
-    case "teachers": screen = role.centerAdmin ? <><Header title="Profesores" sub="Invita profesores y elige qué aulas ve cada uno" /><CenterCard data={data} /></> : <Dashboard data={data} name={name} go={go} />; break;
+    case "teachers": screen = role.centerAdmin ? <><Header title={t.members} sub={`Invita ${t.members.toLowerCase()} y elige qué ${t.groups.toLowerCase()} controla cada uno`} /><CenterCard data={data} /></> : <Dashboard data={data} name={name} go={go} />; break;
     case "join": case "profile": screen = <Profile data={data} session={session} name={name} />; break;
     case "add": screen = data.center ? <Devices data={data} go={go} /> : <AddDevice data={data} go={go} />; break;
     case "link": screen = <LinkPc data={data} go={go} />; break;

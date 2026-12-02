@@ -5,7 +5,6 @@ import { db, type SupabaseEnv } from "./supabase";
 
 const INVITE_TTL_MS = 48 * 3_600_000;
 const err = (status: number, error: string) => Response.json({ error }, { status });
-const isCount = (n: unknown): n is number => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 1000;
 
 /** The account a user works on: their center's if they are a teacher, otherwise their own. */
 export async function accountOf(env: SupabaseEnv, userId: string): Promise<string> {
@@ -58,9 +57,16 @@ export async function centerRoute(req: Request, env: SupabaseEnv & PushEnv, me: 
     const ok = await db(env, `center_requests?user_id=eq.${me}&status=eq.approved&select=user_id`);
     if (!ok.ok) throw new Error(`center status failed: ${ok.status}`);
     if (!((await ok.json()) as unknown[]).length) return err(403, "NOT_APPROVED");
+    // The invitation can already carry what the new member will see: all groups, or some of the administrator's own.
+    const b = (await req.json().catch(() => null)) as { all_groups?: unknown; group_ids?: unknown } | null;
+    const all = b?.all_groups === true, ids = b?.group_ids ?? [];
+    if (!Array.isArray(ids) || ids.length > 200 || !ids.every(isUuid)) return err(400, "INVALID_REQUEST");
+    const own = ids.length ? await db(env, `device_groups?id=in.(${[...new Set(ids)]})&user_id=eq.${me}&select=id`) : null;
+    if (own && !own.ok) throw new Error(`groups lookup failed: ${own.status}`);
+    const group_ids = own ? ((await own.json()) as { id: string }[]).map((g) => g.id) : [];
     const code = newPairingCode(), expires_at = new Date(Date.now() + INVITE_TTL_MS).toISOString();
     const res = await db(env, "center_invites", { method: "POST", headers: { Prefer: "return=minimal" },
-      body: JSON.stringify({ owner_id: me, code_hash: await sha256Hex(code), expires_at }) });
+      body: JSON.stringify({ owner_id: me, code_hash: await sha256Hex(code), expires_at, all_groups: all, group_ids }) });
     if (!res.ok) throw new Error(`invite insert failed: ${res.status} ${await res.text()}`);
     return Response.json({ code, expires_at }, { status: 201 });
   }
@@ -96,22 +102,23 @@ export async function centerRoute(req: Request, env: SupabaseEnv & PushEnv, me: 
     throw new Error(`join_center failed: ${res.status} ${text}`);
   }
 
-  // Ask to be a center; the platform owner is told on their phone.
+  // Ask to be a school or a company; the platform owner is told on their phone. Until then the account works as personal.
   if (pathname === "/api/center/request" && req.method === "POST") {
     if (me !== account) return err(403, "ADMIN_ONLY");
-    const b = (await req.json().catch(() => null)) as { name?: unknown; pcs?: unknown } | null;
-    const name = typeof b?.name === "string" ? b.name.trim() : "", pcs = b?.pcs ?? 1; // the number of PCs is no longer asked: only the owner's yes counts
+    const b = (await req.json().catch(() => null)) as { name?: unknown; kind?: unknown } | null;
+    const name = typeof b?.name === "string" ? b.name.trim() : "", kind = b?.kind ?? "center";
     if (!name || name.length > 80) return err(400, "INVALID_NAME");
-    if (!isCount(pcs)) return err(400, "INVALID_COUNT");
-    const res = await db(env, "rpc/request_center", { method: "POST", body: JSON.stringify({ p_user: me, p_name: name, p_pcs: pcs }) });
+    if (kind !== "center" && kind !== "company") return err(400, "INVALID_KIND");
+    const res = await db(env, "rpc/request_org", { method: "POST", body: JSON.stringify({ p_user: me, p_name: name, p_kind: kind }) });
     if (!res.ok) {
       const text = await res.text();
       if (text.includes("ALREADY_CENTER")) return err(409, "ALREADY_CENTER");
-      throw new Error(`request_center failed: ${res.status} ${text}`);
+      throw new Error(`request_org failed: ${res.status} ${text}`);
     }
+    const what = kind === "company" ? "empresa" : "centro";
     const owners = await db(env, "app_admins?select=user_id");
     if (owners.ok) for (const o of (await owners.json()) as { user_id: string }[])
-      await notify(env, o.user_id, null, "Solicitud de centro", `${name} pide ser centro.`, o.user_id);
+      await notify(env, o.user_id, null, `Solicitud de ${what}`, `${name} pide una cuenta de ${what}.`, o.user_id);
     return new Response(null, { status: 204 });
   }
 
@@ -127,8 +134,11 @@ export async function centerRoute(req: Request, env: SupabaseEnv & PushEnv, me: 
       if (text.includes("NOT_PENDING")) return err(409, "NOT_PENDING");
       throw new Error(`decide_center failed: ${res.status} ${text}`);
     }
-    await notify(env, d[1], null, b.approve ? "Centro aprobado" : "Solicitud rechazada",
-      b.approve ? "Ya puedes crear aulas, vincular ordenadores e invitar profesores." : "Tu solicitud de centro no se ha aceptado.", d[1]);
+    const k = await db(env, `center_requests?user_id=eq.${d[1]}&select=kind`);
+    const company = k.ok && ((await k.json()) as { kind: string }[])[0]?.kind === "company";
+    await notify(env, d[1], null, b.approve ? (company ? "Empresa aprobada" : "Centro aprobado") : "Solicitud rechazada",
+      b.approve ? (company ? "Ya puedes crear departamentos, vincular ordenadores e invitar responsables." : "Ya puedes crear aulas, vincular ordenadores e invitar profesores.")
+        : `Tu solicitud de ${company ? "empresa" : "centro"} no se ha aceptado.`, d[1]);
     return new Response(null, { status: 204 });
   }
 

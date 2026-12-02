@@ -236,6 +236,15 @@ try {
   const who = await json(await rest(A, `commands?device_id=eq.${DEV}&actor_id=eq.${T.id}&select=operation`));
   check("each order records which teacher sent it", tc.status === 202 && who?.length === 1, JSON.stringify(who));
   check("a teacher cannot read the activity log", (await json(await rest(T, "activity_logs?select=id")))?.length === 0);
+  // A lock belongs to whoever set it: only they or the administrator undo it.
+  const setLock = (who, locked) => api(who, `/api/devices/${DEV}/settings`, { method: "PATCH", body: JSON.stringify({ locked }) });
+  await setLock(A, true);
+  const tUnlock = await setLock(T, false);
+  check("a manager cannot undo the administrator's lock", tUnlock.status === 403 && (await json(tUnlock))?.error === "LOCKED_BY_OTHER", String(tUnlock.status));
+  const tLock = await setLock(T, true);
+  check("a manager's lock records who set it", tLock.status === 200 && (await json(tLock))?.locked_by === T.id);
+  const aUnlock = await setLock(A, false);
+  check("the administrator can undo a manager's lock", aUnlock.status === 200 && (await json(aUnlock))?.locked === false);
   await svc(`devices?id=eq.${DEV}`, { method: "PATCH", body: JSON.stringify({ group_id: null }) }); // PC leaves the classroom
   check("PC outside the teacher's classrooms is hidden again", (await json(await rest(T, `devices?id=eq.${DEV}&select=id`)))?.length === 0
     && (await api(T, `/api/devices/${DEV}/live`, { method: "POST" })).status === 404);

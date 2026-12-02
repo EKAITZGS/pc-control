@@ -1,5 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { computePolicy, inWindow, localParts, parseSettingsPatch, STUDY_BLOCK, type Settings } from "../src/parental";
+import { computePolicy, inWindow, localParts, lockPatch, parseSettingsPatch, STUDY_BLOCK, type Settings } from "../src/parental";
+
+describe("lockPatch", () => {
+  const BOSS = "boss", AI_LEAD = "ai-lead", SECRETARY = "secretary";
+  it("whoever locks owns the lock", () => {
+    expect(lockPatch({ locked: true }, null, AI_LEAD, BOSS)).toEqual({ patch: { locked: true, locked_by: AI_LEAD } });
+  });
+  it("only the one who locked, or the administrator, can unlock", () => {
+    expect(lockPatch({ locked: false }, AI_LEAD, SECRETARY, BOSS)).toEqual({ error: "LOCKED_BY_OTHER" });
+    expect(lockPatch({ locked: false }, AI_LEAD, AI_LEAD, BOSS)).toEqual({ patch: { locked: false, locked_by: null } });
+    expect(lockPatch({ locked: false }, AI_LEAD, BOSS, BOSS)).toEqual({ patch: { locked: false, locked_by: null } });
+  });
+  it("old locks without an owner and other settings are not affected", () => {
+    expect(lockPatch({ locked: false }, null, SECRETARY, BOSS)).toEqual({ patch: { locked: false, locked_by: null } });
+    expect(lockPatch({ games_blocked: true }, AI_LEAD, SECRETARY, BOSS)).toEqual({ patch: { games_blocked: true } });
+  });
+});
 
 const base: Settings = {
   device_id: "d", user_id: "u", timezone: "Europe/Madrid", locked: false, tracking: true, notify_game_start: false,

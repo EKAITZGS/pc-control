@@ -10,8 +10,18 @@ export const VAPID_PUBLIC_KEY = "BKzY5s6RKmAMcqY3y5w3SBjdzPX5qJHK-0OWiai41NcmxsJ
 export const AGENT_DOWNLOAD = "https://github.com/EKAITZGS/pc-control/releases/latest";
 
 export type Device = { id: string; name: string; os_version: string | null; created_at: string; group_id: string | null };
-export type Member = { member_id: string; owner_id: string; name: string; center_name: string; all_groups: boolean; center_member_groups: { group_id: string }[] };
-export type CenterRequest = { user_id: string; email: string; center_name: string; pcs: number; status: "pending" | "approved" | "rejected"; created_at: string };
+export type OrgKind = "center" | "company";
+export type Member = { member_id: string; owner_id: string; name: string; center_name: string; org_kind: OrgKind; all_groups: boolean; center_member_groups: { group_id: string }[] };
+export type CenterRequest = { user_id: string; email: string; center_name: string; pcs: number; kind: OrgKind; status: "pending" | "approved" | "rejected"; created_at: string };
+
+/** Words for each kind of account: a school has classrooms and teachers, a company departments and managers. */
+export const TERMS = {
+  personal: { org: "Cuenta personal", group: "grupo", groups: "Grupos", member: "miembro", members: "Miembros", admin: "titular", control: "Control parental" },
+  center: { org: "Centro educativo", group: "aula", groups: "Aulas", member: "profesor", members: "Profesores", admin: "administrador del centro", control: "Control del centro" },
+  company: { org: "Empresa", group: "departamento", groups: "Departamentos", member: "responsable", members: "Responsables", admin: "administrador de la empresa", control: "Control de empresa" },
+} as const;
+export type Terms = (typeof TERMS)[keyof typeof TERMS];
+export const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 export type Note = { id: number; device_id: string | null; title: string; body: string; created_at: string };
 export type Group = { id: string; name: string; settings: Record<string, unknown> };
 export type Status = {
@@ -71,7 +81,9 @@ const ERRORS: Record<string, string> = {
   NO_USER_SESSION: "No hay nadie con la sesión iniciada en Windows", APP_PROTECTED: "Esta aplicación está protegida y no se puede cerrar desde aquí",
   OPERATION_NOT_ALLOWED: "Actualiza el agente del PC a la última versión", INVALID_PARAMS: "Petición no válida",
   INVALID_MINUTES: "Elige entre 15 minutos y 12 horas", INVALID_TIMEZONE: "Zona horaria no válida", INVALID_WEBSITE: "Web no válida (escribe solo el dominio, p. ej. twitch.tv)",
-  ADMIN_ONLY: "Solo el administrador del centro puede hacerlo", INVALID_CODE: "Código no válido o caducado",
+  ADMIN_ONLY: "Solo el administrador de la organización puede hacerlo",
+  LOCKED_BY_OTHER: "Lo bloqueó otra persona: solo ella o el administrador pueden desbloquearlo",
+  INVALID_KIND: "Elige centro educativo o empresa", INVALID_CODE: "Código no válido o caducado",
   CANNOT_JOIN: "Esta cuenta ya tiene ordenadores, profesores o centro: usa una cuenta nueva",
   NOT_APPROVED: "Tu cuenta todavía no está aprobada como centro", ALREADY_CENTER: "Tu cuenta ya es un centro", NOT_PENDING: "Esa solicitud ya estaba resuelta",
   NOT_OWNER: "Solo el propietario puede hacerlo", INVALID_COUNT: "Indica un número de ordenadores entre 1 y 1000",

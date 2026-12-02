@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Ban, Bell, BookOpen, Clock, Gamepad2, Globe, Lock, LockOpen, Moon, Power, PowerOff, ShieldCheck, X } from "lucide-react";
 import { ago, api, errText, supabase, VAPID_PUBLIC_KEY, type Group } from "./api";
-import type { Data } from "./data";
+import { termsOf, type Data } from "./data";
 import { Header, Sheet, Toggle } from "./ui";
 
 type Settings = {
@@ -10,6 +10,7 @@ type Settings = {
   notify_night: boolean; night_from: string; night_to: string; notify_unlock_attempt: boolean; games_extra: string[]; games_ignored: string[];
   games_blocked: boolean; games_from: string | null; games_to: string | null; notify_power_on: boolean; notify_power_off: boolean;
   web_mode: "BLOCK" | "STUDY" | null; web_block: string[]; web_allow: string[]; study_from: string | null; study_to: string | null;
+  locked_by?: string | null;
 };
 type UsageRow = { day: string; exe: string; app: string; game: number; minutes: number };
 type DeviceNote = { id: number; title: string; body: string; created_at: string };
@@ -22,7 +23,7 @@ const LIMITS = [30, 60, 90, 120, 180, 240];
 /** Parental control for one PC, or the shared settings of a group. Every change asks for confirmation first. */
 export function Parental({ data, id, group }: { data: Data; id: string; group?: Group }) {
   const device = group ?? data.devices.find((d) => d.id === id);
-  const title = group ? "Ajustes del grupo" : "Control parental";
+  const title = group ? `Ajustes: ${group.name}` : termsOf(data).control;
   const [s, setS] = useState<Settings | null>(null);
   const [usage, setUsage] = useState<UsageRow[]>([]);
   const [notes, setNotes] = useState<DeviceNote[]>([]);
@@ -30,6 +31,8 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
   const [err, setErr] = useState(""), [busy, setBusy] = useState(false);
   const [win, setWin] = useState({ from: "08:00", to: "22:00" }), [night, setNight] = useState({ from: "23:00", to: "07:00" });
   const [gwin, setGwin] = useState({ from: "17:00", to: "20:00" }), [swin, setSwin] = useState({ from: "16:00", to: "19:00" });
+  const [me, setMe] = useState("");
+  useEffect(() => { supabase.auth.getSession().then(({ data: d }) => setMe(d.session?.user.id ?? "")); }, []);
 
   useEffect(() => {
     const load = (row: any) => {
@@ -69,6 +72,12 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
   const toggle = (key: keyof Settings, label: string, on: boolean) =>
     ask({ title: `${on ? "¿Activar" : "¿Desactivar"} «${label}»?`, text: on ? "Se aplicará en el PC en menos de un minuto." : "Dejará de aplicarse.", patch: { [key]: on } });
 
+  // ---------- lock owner (the server enforces it: only who locked, or the administrator, unlocks) ----------
+  const by = s.locked ? s.locked_by ?? null : null;
+  const canUnlock = !by || by === me || !data.center;
+  const byText = !by ? "" : by === me ? "Bloqueado por ti" : by === data.center?.owner_id ? `Bloqueado por el ${termsOf(data).admin}`
+    : `Bloqueado por ${data.teachers.find((x) => x.member_id === by)?.name.split(" · ")[0] || `otro ${termsOf(data).member}`}`;
+
   // ---------- usage ----------
   const today = usage[0]?.day;
   const todayRows = usage.filter((u) => u.day === today);
@@ -94,11 +103,12 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
       <div className={`card parental-lock ${s.locked ? "locked" : ""}`}>
         {s.locked ? <Lock size={28} /> : <LockOpen size={28} />}
         <div className="grow">
-          <strong>{s.locked ? "Bloqueado" : "Desbloqueado"}</strong>
-          <small className="muted">{s.locked ? "Aunque sepa la contraseña, se vuelve a bloquear al momento. Solo tú puedes desbloquearlo."
-            : "Bloquéalo cuando quieras; se desbloquea solo desde aquí."}</small>
+          <strong>{s.locked ? byText || "Bloqueado" : "Desbloqueado"}</strong>
+          <small className="muted">{!s.locked ? "Bloquéalo cuando quieras; se desbloquea solo desde aquí."
+            : canUnlock ? "Aunque sepa la contraseña, se vuelve a bloquear al momento. Solo quien lo bloqueó o el administrador pueden desbloquearlo."
+            : "Solo quien lo bloqueó o el administrador pueden desbloquearlo."}</small>
         </div>
-        <button className={`btn small ${s.locked ? "" : "danger-fill"}`} disabled={busy} onClick={() => ask(s.locked
+        <button className={`btn small ${s.locked ? "" : "danger-fill"}`} disabled={busy || (s.locked && !canUnlock)} onClick={() => ask(s.locked
           ? { title: `¿Desbloquear ${device.name}?`, text: "Se podrá volver a usar con normalidad (si no está fuera de horario o sin tiempo de juego).", patch: { locked: false }, ok: "Desbloquear" }
           : { title: `¿Bloquear ${device.name}?`, text: "La sesión de Windows se bloqueará ahora y no se podrá usar hasta que lo desbloquees desde aquí. No se cierra nada ni se pierde nada.", patch: { locked: true }, danger: true, ok: "Bloquear" })}>
           {s.locked ? "Desbloquear" : "Bloquear"}

@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Activity, CalendarClock, MonitorPlay, ShieldCheck } from "lucide-react";
-import { supabase } from "./api";
+import { supabase, TERMS, type OrgKind } from "./api";
 import { Header, Logo } from "./ui";
 
 type Mode = "welcome" | "in" | "up" | "reset";
@@ -71,17 +71,21 @@ export function Auth() {
 
 function AuthForm({ mode, setMode }: { mode: Exclude<Mode, "welcome">; setMode: (m: Mode) => void }) {
   const [email, setEmail] = useState(""), [password, setPassword] = useState(""), [name, setName] = useState("");
+  const [kind, setKind] = useState<"personal" | OrgKind>("personal"), [org, setOrg] = useState("");
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null), [busy, setBusy] = useState(false);
 
   async function submit(e: FormEvent) {
     e.preventDefault(); setBusy(true); setMsg(null);
     const redirect = location.origin;
+    // The organization is only a wish until the platform owner approves it; the app sends the request on first sign-in.
+    const wish = kind === "personal" ? {} : { requested_kind: kind, org_name: org.trim() };
     const { error } = mode === "in" ? await supabase.auth.signInWithPassword({ email, password })
-      : mode === "up" ? await supabase.auth.signUp({ email, password, options: { emailRedirectTo: redirect, data: { display_name: name.trim() || undefined } } })
+      : mode === "up" ? await supabase.auth.signUp({ email, password, options: { emailRedirectTo: redirect, data: { display_name: name.trim() || undefined, ...wish } } })
       : await supabase.auth.resetPasswordForEmail(email, { redirectTo: redirect });
     setBusy(false);
     if (error) return setMsg({ ok: false, text: error.message === "Invalid login credentials" ? "Correo o contraseña incorrectos" : error.message });
-    if (mode === "up") setMsg({ ok: true, text: "Te hemos enviado un correo para confirmar tu cuenta." });
+    if (mode === "up") setMsg({ ok: true, text: kind === "personal" ? "Te hemos enviado un correo para confirmar tu cuenta."
+      : `Te hemos enviado un correo para confirmar tu cuenta. Al entrar, tu solicitud de ${TERMS[kind].org.toLowerCase()} llegará al administrador; mientras, la cuenta funciona como personal.` });
     if (mode === "reset") setMsg({ ok: true, text: "Si la cuenta existe, recibirás un correo para cambiar la contraseña." });
   }
 
@@ -91,7 +95,19 @@ function AuthForm({ mode, setMode }: { mode: Exclude<Mode, "welcome">; setMode: 
     <main className="auth">
       <Header title={title} sub={sub} right={<button className="link auth-back" onClick={() => setMode(desktop() ? "in" : "welcome")}>Volver</button>} />
       <form className="auth-form" onSubmit={submit}>
-        {mode === "up" && <label>Nombre<input autoComplete="given-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="¿Cómo te llamas?" /></label>}
+        {mode === "up" && <>
+          <span className="field-label">Tipo de cuenta</span>
+          <div className="segmented account-kind" role="group" aria-label="Tipo de cuenta">
+            {(["personal", "company", "center"] as const).map((k) => (
+              <button type="button" key={k} aria-pressed={kind === k} className={kind === k ? "active" : ""} onClick={() => setKind(k)}>{k === "personal" ? "Personal" : TERMS[k].org}</button>
+            ))}
+          </div>
+          <p className="muted small">{kind === "personal" ? "Para tus propios ordenadores y los de casa." : kind === "company"
+            ? "Departamentos y responsables: cada uno controla solo los equipos de su departamento. Requiere aprobación."
+            : "Aulas y profesores: cada profesor controla solo sus aulas. Requiere aprobación."}</p>
+          {kind !== "personal" && <label>Nombre {kind === "company" ? "de la empresa" : "del centro"}<input required maxLength={80} value={org} onChange={(e) => setOrg(e.target.value)} /></label>}
+          <label>Tu nombre<input autoComplete="given-name" value={name} onChange={(e) => setName(e.target.value)} placeholder="¿Cómo te llamas?" /></label>
+        </>}
         <label>Correo<input type="email" autoComplete="email" required value={email} onChange={(e) => setEmail(e.target.value)} autoFocus={desktop()} /></label>
         {mode !== "reset" && (
           <label>Contraseña<input type="password" required minLength={8} value={password} onChange={(e) => setPassword(e.target.value)}

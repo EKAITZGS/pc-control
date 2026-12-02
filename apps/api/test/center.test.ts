@@ -46,7 +46,7 @@ describe("center", () => {
     fake((u) => u.includes("center_requests") ? Response.json([{ user_id: U }]) : u.includes("center_invites") ? new Response(null, { status: 201 }) : Response.json([]));
     expect((await call("invite")).status).toBe(201);
     const calls = fake(() => new Response("NOT_OWNER", { status: 400 }));
-    expect((await call("request", { name: "Centro", pcs: 5000 })).status).toBe(400);
+    expect((await call("request", { name: "Centro", kind: "club" })).status).toBe(400); // only "center" or "company"
     expect(calls).toHaveLength(0);
     expect((await call(`requests/${T}`, { approve: true })).status).toBe(403);
   });

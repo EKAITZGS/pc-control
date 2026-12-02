@@ -6,7 +6,7 @@ import { PushSetup } from "./Parental";
 import { Header } from "./ui";
 
 export function AlertList({ data, notes, go, newerThan = Infinity, limit = Infinity }: { data: Data; notes: Note[]; go: (p: string) => void; newerThan?: number; limit?: number }) {
-  if (!notes.length) return <p className="muted center-text">{data.loaded ? "No hay alertas. Se activan en el control parental de cada ordenador o en los ajustes del aula." : "Cargando…"}</p>;
+  if (!notes.length) return <p className="muted center-text">{data.loaded ? "No hay alertas. Se activan en los ajustes de cada ordenador o de cada grupo." : "Cargando…"}</p>;
   // The same alert repeated (e.g. several unlock attempts) is one row with a counter; notes arrive newest first.
   const rows: { n: Note; count: number }[] = [], at = new Map<string, number>();
   for (const n of notes) {
@@ -58,7 +58,7 @@ export function Alerts({ data, go }: { data: Data; go: (p: string) => void }) {
 
 type Entry = { id: string; at: string; who: string | null; device: string | null; text: string };
 const EVENTS: Record<string, string> = {
-  LIVE_VIEW: "vio la pantalla en directo", PARENTAL_SETTINGS: "cambió el control parental", TEACHER_ROOMS: "cambió las aulas de un profesor",
+  LIVE_VIEW: "vio la pantalla en directo", PARENTAL_SETTINGS: "cambió los ajustes de control", TEACHER_ROOMS: "cambió los grupos de un miembro",
   DEVICE_PAIRED: "vinculó un ordenador", DEVICE_UNLINKED: "desvinculó un ordenador",
 };
 
@@ -79,7 +79,7 @@ function ActivityLog({ data }: { data: Data }) {
       setRows([...a, ...b].sort((x, y) => y.at.localeCompare(x.at)).slice(0, 50));
     })().catch(() => setFailed(true));
   }, []);
-  const name = (id: string | null) => !id ? "Alguien" : id === me ? "Tú" : data.teachers.find((t) => t.member_id === id)?.name ?? "Un profesor que ya no está";
+  const name = (id: string | null) => !id ? "Alguien" : id === me ? "Tú" : data.teachers.find((t) => t.member_id === id)?.name ?? "Alguien que ya no está en la organización";
   return (
     <section className="card alerts-page">
       <h2>Registro de actividad</h2>

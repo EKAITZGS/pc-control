@@ -41,6 +41,18 @@ describe("fleetHealth", async () => {
   });
 });
 
+describe("orgOf", async () => {
+  const { orgOf } = await import("./data");
+  const d = (x: object) => ({ center: null, myRequest: null, ...x }) as unknown as import("./data").Data;
+  it("a request only counts once approved; members inherit their organization's kind", () => {
+    expect(orgOf(d({}))).toBe("personal");
+    expect(orgOf(d({ myRequest: { status: "pending", kind: "company" } }))).toBe("personal");
+    expect(orgOf(d({ myRequest: { status: "approved", kind: "company" } }))).toBe("company");
+    expect(orgOf(d({ center: { org_kind: "company" } }))).toBe("company");
+    expect(orgOf(d({ center: { org_kind: "center" } }))).toBe("center");
+  });
+});
+
 describe("errText", async () => {
   const { errText } = await import("./api");
   it("never shows raw HTTP or network errors", () => {

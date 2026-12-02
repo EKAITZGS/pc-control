@@ -5,10 +5,10 @@ import {
 } from "lucide-react";
 import type { Session } from "@supabase/supabase-js";
 import {
-  AGENT_DOWNLOAD, DAY_SHORT, OP_LABEL, ago, api, diskTotals, errText, fleetHealth, gb, issues, osShort, pct, ramPct, runCommand, scheduleText, supabase, uptime, when,
+  AGENT_DOWNLOAD, DAY_SHORT, cap, OP_LABEL, ago, api, diskTotals, errText, fleetHealth, gb, issues, osShort, pct, ramPct, runCommand, scheduleText, supabase, uptime, when,
   type Command, type Device, type Group, type MetricPoint, type OpenApp, type Schedule, type Status,
 } from "./api";
-import { lastSeenAlert, useWatch, type Data } from "./data";
+import { lastSeenAlert, termsOf, useWatch, type Data } from "./data";
 import { Bar, ConfirmDialog, EmptyState, ErrorState, Header, LoadingState, MetricCard, Panel, PcArt, Sheet, Spark, StatusBadge, Tabs, Toggle } from "./ui";
 import { LiveView, liveSupported } from "./Live";
 import { AlertList } from "./Alerts";
@@ -29,6 +29,7 @@ function greeting() {
 
 // ============================================================ dashboard
 export function Dashboard({ data, name, go }: { data: Data; name: string; go: (p: string) => void }) {
+  const t = termsOf(data);
   const n = data.devices.length;
   const online = data.devices.filter((d) => data.status[d.id]?.online).length;
   const attention = data.devices.map((d) => ({ d, list: issues(data.status[d.id]) })).filter((x) => x.list.length);
@@ -38,7 +39,7 @@ export function Dashboard({ data, name, go }: { data: Data; name: string; go: (p
   return (
     <>
       <Header
-        eyebrow={data.center ? `Profesor · ${data.center.center_name}` : isCenterAdmin ? data.myRequest?.center_name ?? "Centro educativo" : "Centro de control"}
+        eyebrow={data.center ? `${cap(t.member)} · ${data.center.center_name}` : isCenterAdmin ? data.myRequest?.center_name ?? t.org : "Centro de control"}
         title={`${greeting()}, ${name}`}
         sub={!data.loaded ? "Cargando tus equipos…" : n === 0 ? "Todavía no hay ordenadores vinculados." : online === n ? `Los ${n} equipos están conectados.` : `${online} de ${n} equipos conectados.`}
         right={!data.center && <button className="btn primary small" aria-label="Vincular ordenador" onClick={() => go("/add")}><Plus size={18} /><span className="only-desktop">Vincular ordenador</span></button>}
@@ -67,8 +68,8 @@ export function Dashboard({ data, name, go }: { data: Data; name: string; go: (p
             </Panel>
           )}
           {data.groups.length > 0 && (
-            <Panel title="Aulas" sub={`${data.groups.length} ${data.groups.length === 1 ? "aula" : "aulas"}${isCenterAdmin ? ` · ${data.teachers.length} ${data.teachers.length === 1 ? "profesor" : "profesores"}` : ""}`}
-              action={<button className="link" onClick={() => go("/groups")}>Ver aulas</button>}>
+            <Panel title={t.groups} sub={`${data.groups.length} ${data.groups.length === 1 ? t.group : t.groups.toLowerCase()}${isCenterAdmin ? ` · ${data.teachers.length} ${data.teachers.length === 1 ? t.member : t.members.toLowerCase()}` : ""}`}
+              action={<button className="link" onClick={() => go("/groups")}>Ver {t.groups.toLowerCase()}</button>}>
               <div className="room-grid">
                 {data.groups.map((g) => {
                   const pcs = data.devices.filter((d) => d.group_id === g.id), up = pcs.filter((d) => data.status[d.id]?.online).length;
@@ -84,7 +85,7 @@ export function Dashboard({ data, name, go }: { data: Data; name: string; go: (p
             </Panel>
           )}
           {(data.groups.length === 0 || loose.length > 0) && (
-            <Panel title={data.groups.length ? "Equipos sin aula" : "Tus ordenadores"} sub="Estado y uso en este momento"
+            <Panel title={data.groups.length ? `Equipos sin ${t.group}` : "Tus ordenadores"} sub="Estado y uso en este momento"
               action={loose.length > 0 && <button className="link" onClick={() => go("/devices")}>Ver todos</button>}>
               <DeviceTable data={data} devices={loose} go={go} limit={6} compact />
               {data.loaded && n === 0 && (
@@ -212,6 +213,7 @@ function DeviceTable({ data, devices, go, limit = Infinity, compact }: { data: D
 }
 
 export function Devices({ data, go }: { data: Data; go: (p: string) => void }) {
+  const t = termsOf(data);
   const f = new URLSearchParams(location.hash.split("?")[1] ?? "").get("f");
   const [q, setQ] = useState(""), [filter, setFilter] = useState<Filter>(FILTERS.some(([k]) => k === f) ? (f as Filter) : "all");
   // PCs in a classroom live under Aulas (with their room); here only the ones without one.
@@ -224,7 +226,7 @@ export function Devices({ data, go }: { data: Data; go: (p: string) => void }) {
   const online = loose.filter((d) => data.status[d.id]?.online).length;
   return (
     <>
-      <Header title="Equipos" sub={`${loose.length} ${loose.length === 1 ? "ordenador" : "ordenadores"}${data.groups.length ? " sin aula" : ""} · ${online} conectados`}
+      <Header title="Equipos" sub={`${loose.length} ${loose.length === 1 ? "ordenador" : "ordenadores"}${data.groups.length ? ` sin ${t.group}` : ""} · ${online} conectados`}
         right={!data.center && <button className="btn primary small" aria-label="Vincular ordenador" onClick={() => go("/add")}><Plus size={18} /><span className="only-desktop">Vincular ordenador</span></button>} />
       {loose.length > 1 && (
         <div className="toolbar">
@@ -239,8 +241,8 @@ export function Devices({ data, go }: { data: Data; go: (p: string) => void }) {
         {!data.loaded && <LoadingState />}
         {loose.length > 0 && found.length === 0 && <EmptyState title="Ningún ordenador coincide" text="Prueba con otro filtro o nombre." />}
         {data.loaded && loose.length === 0 && inRooms > 0 && (
-          <EmptyState icon={<Users size={28} />} title={inRooms === 1 ? "Tu ordenador está en un aula" : `Tus ${inRooms} ordenadores están en aulas`}
-            text="Aquí salen los que no están en ningún aula." action={<button className="btn primary small" onClick={() => go("/groups")}>Ir a Aulas</button>} />
+          <EmptyState icon={<Users size={28} />} title={inRooms === 1 ? `Tu ordenador está en un ${t.group}` : `Tus ${inRooms} ordenadores están en ${t.groups.toLowerCase()}`}
+            text={`Aquí salen los que no están en ningún ${t.group}.`} action={<button className="btn primary small" onClick={() => go("/groups")}>Ir a {t.groups}</button>} />
         )}
         {data.loaded && data.devices.length === 0 && (
           <EmptyState icon={<Monitor size={28} />} title="Ningún ordenador vinculado" text="Instala el agente en un PC con Windows y vincúlalo."
@@ -331,6 +333,7 @@ export function DeviceDetail({ data, id, go, tab }: { data: Data; id: string; go
 }
 
 function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: Device; go: (p: string) => void; initial: DetailTab }) {
+  const t = termsOf(data);
   const s = data.status[device.id], on = !!s?.online, disk = diskTotals(s);
   const { run, busy, toast } = useCommandRunner(device, data.reload);
   useWatch(device.id, on);
@@ -350,7 +353,7 @@ function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: 
 
   return (
     <>
-      <Header title={device.name} back crumbs={[room ? ["Aulas", "#/groups"] : ["Equipos", "#/devices"], ...(room ? [[room.name, `#/groups/${room.id}`] as [string, string]] : []), [device.name]]}
+      <Header title={device.name} back crumbs={[room ? [t.groups, "#/groups"] : ["Equipos", "#/devices"], ...(room ? [[room.name, `#/groups/${room.id}`] as [string, string]] : []), [device.name]]}
         sub={<span className="head-status"><StatusBadge online={on} />{on ? osShort(device, s) : `Visto ${ago(s?.last_seen_at ?? null)}`}</span>}
         right={<button className="btn primary small" disabled={!on || !liveSupported} onClick={() => setTab("remote")}><MonitorPlay size={18} /><span className="only-desktop">Ver pantalla</span></button>} />
       <Tabs label="Secciones del ordenador" tabs={DETAIL_TABS as unknown as [DetailTab, string][]} value={tab} onChange={setTab} />
@@ -411,7 +414,7 @@ function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: 
               <dt>Tiempo encendido</dt><dd>{on && up ? up : "—"}</dd>
               <dt>Suspensión</dt><dd>{s?.system_info?.sleep_supported === false ? "No admitida" : s?.system_info ? "Admitida" : "No disponible"}</dd>
               <dt>Versión del agente</dt><dd>{s?.system_info?.agent_version ? `v${s.system_info.agent_version}` : "No disponible"}</dd>
-              <dt>Aula</dt><dd>{room?.name ?? "Ninguna"}</dd>
+              <dt>{cap(t.group)}</dt><dd>{room?.name ?? "Ninguna"}</dd>
               <dt>Vinculado</dt><dd>{new Date(device.created_at).toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" })}</dd>
             </dl>
           </Panel>
@@ -424,15 +427,15 @@ function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: 
         {tab === "settings" && (
           <Panel title="Configuración">
             <div className="menu-list">
-              <button onClick={() => go(`/parental/${device.id}`)}><ShieldCheck size={20} />Control parental<small className="muted">Bloqueo, juegos, webs y avisos</small></button>
+              <button onClick={() => go(`/parental/${device.id}`)}><ShieldCheck size={20} />{t.control}<small className="muted">Bloqueo, juegos, webs y avisos</small></button>
               <button onClick={() => go("/automations")}><CalendarClock size={20} />Automatizaciones<small className="muted">Apagados y reinicios programados</small></button>
               {admin && <>
                 <button onClick={() => setStep("rename")}><Pencil size={20} />Cambiar nombre</button>
-                <button onClick={() => setStep("group")}><Users size={20} />Aula: {room?.name ?? "ninguna"}</button>
+                <button onClick={() => setStep("group")}><Users size={20} />{cap(t.group)}: {room?.name ?? "ninguno"}</button>
                 <button className="danger-text" onClick={() => setStep("unlink")}><Trash2 size={20} />Desvincular</button>
               </>}
             </div>
-            {!admin && <p className="muted small">Cambiar nombre, aula o desvincular lo hace el administrador del centro.</p>}
+            {!admin && <p className="muted small">Cambiar nombre, {t.group} o desvincular lo hace el {t.admin}.</p>}
           </Panel>
         )}
       </div>
@@ -444,7 +447,7 @@ function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: 
             : "Los programas abiertos pueden perder el trabajo que no esté guardado. Windows puede pedir confirmación si alguna aplicación lo bloquea."}
           onConfirm={() => run(confirm, true)} onClose={() => setConfirm(null)} />
       )}
-      {step && <DeviceMenu step={step} groups={data.groups} device={device} onClose={() => setStep(null)} go={go} reload={data.reload} />}
+      {step && <DeviceMenu t={t} step={step} groups={data.groups} device={device} onClose={() => setStep(null)} go={go} reload={data.reload} />}
     </>
   );
 }
@@ -587,7 +590,7 @@ function MetricRow({ label, value, bar, side }: { label: string; value: string; 
 
 type MenuStep = "rename" | "group" | "unlink";
 
-function DeviceMenu({ step, device, groups, onClose, go, reload }: { step: MenuStep; device: Device; groups: Group[]; onClose: () => void; go: (p: string) => void; reload: () => void }) {
+function DeviceMenu({ t, step, device, groups, onClose, go, reload }: { t: ReturnType<typeof termsOf>; step: MenuStep; device: Device; groups: Group[]; onClose: () => void; go: (p: string) => void; reload: () => void }) {
   const [name, setName] = useState(device.name), [err, setErr] = useState("");
   async function rename(e: FormEvent) {
     e.preventDefault();
@@ -607,7 +610,7 @@ function DeviceMenu({ step, device, groups, onClose, go, reload }: { step: MenuS
     catch (e) { setErr(errText((e as Error).message)); }
   }
   return (
-    <Sheet title={step === "rename" ? "Cambiar nombre" : step === "group" ? "Aula" : `¿Desvincular ${device.name}?`} onClose={onClose}>
+    <Sheet title={step === "rename" ? "Cambiar nombre" : step === "group" ? cap(t.group) : `¿Desvincular ${device.name}?`} onClose={onClose}>
       {step === "rename" && (
         <form onSubmit={rename} className="sheet-form">
           <label>Nombre<input value={name} maxLength={64} required onChange={(e) => setName(e.target.value)} autoFocus /></label>
@@ -616,11 +619,11 @@ function DeviceMenu({ step, device, groups, onClose, go, reload }: { step: MenuS
       )}
       {step === "group" && (
         <>
-          <p className="muted">Al entrar en un aula, este PC toma todos sus ajustes.</p>
+          <p className="muted">Al entrar en un {t.group}, este PC toma todos sus ajustes.</p>
           <div className="menu-list">
             {groups.filter((g) => g.id !== device.group_id).map((g) => <button key={g.id} onClick={() => move(g)}><Users size={20} />{g.name}</button>)}
-            {device.group_id && <button onClick={() => move(null)}><Trash2 size={20} />Sacar del aula</button>}
-            <button onClick={() => { onClose(); go("/groups"); }}><Plus size={20} />Gestionar aulas</button>
+            {device.group_id && <button onClick={() => move(null)}><Trash2 size={20} />Sacar del {t.group}</button>}
+            <button onClick={() => { onClose(); go("/groups"); }}><Plus size={20} />Gestionar {t.groups.toLowerCase()}</button>
           </div>
         </>
       )}
@@ -953,7 +956,7 @@ export function Profile({ data, session, name }: { data: Data; session: Session;
     if (error) return setErr(error.message);
     setEditing(false); data.reload();
   }
-  const kind = data.center ? "Profesor" : data.myRequest?.status === "approved" ? "Centro educativo" : data.pending ? "Propietario de la plataforma" : "Personal";
+  const t = termsOf(data), kind = data.center ? cap(t.member) : data.myRequest?.status === "approved" ? t.org : data.pending ? "Propietario de la plataforma" : "Personal";
   return (
     <>
       <Header title="Perfil y configuración" />
