@@ -34,7 +34,7 @@ export function CenterCard({ data }: { data: Data }) {
           <p className="muted">Eres profesor en <b>{data.center.center_name}</b>. Ves sus ordenadores, aulas y alertas.</p>
           <button className="btn" disabled={busy} onClick={() => setRemove({ id: "", text: "¿Salir del centro?" })}>Salir del centro</button>
         </>
-      ) : data.myRequest?.status !== "approved" ? (
+      ) : data.myRequest?.status !== "approved" && !data.pending ? (
         <>
           {data.myRequest?.status === "pending" ? (
             <p className="notice">Solicitud de <b>{data.myRequest.center_name}</b> enviada. Pendiente de aprobación.</p>

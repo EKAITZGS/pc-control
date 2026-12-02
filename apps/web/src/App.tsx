@@ -52,6 +52,8 @@ function Shell({ session }: { session: Session }) {
   const name = data.profile?.display_name || (session.user.email ?? "").split("@")[0];
   const active = section === "add" || section === "parental" ? "devices" : section === "join" ? "profile" : section ?? "";
 
+  const isCenter = !!(data.center || data.pending || data.myRequest?.status === "approved" || data.groups.length);
+  const nav = NAV.filter((n) => n.key !== "groups" || isCenter);
   const seen = lastSeenAlert();
   const unread = data.notes.filter((n) => n.id > seen).length + (data.pending?.length ?? 0);
   const badge = (key: string) => key === "alerts" && unread > 0 && section !== "alerts" && <b className="badge" aria-label={`${unread} sin leer`}>{unread > 99 ? "99+" : unread}</b>;
@@ -75,7 +77,7 @@ function Shell({ session }: { session: Session }) {
     <div className="shell">
       <aside className="sidebar">
         <Logo size={20} />
-        <nav>{NAV.map((n) => (
+        <nav>{nav.map((n) => (
           <a key={n.key} href={`#/${n.key}`} className={active === n.key ? "active" : ""} aria-current={active === n.key ? "page" : undefined}>
             <n.dIcon size={20} />{n.desktop}{badge(n.key)}
           </a>
@@ -87,7 +89,7 @@ function Shell({ session }: { session: Session }) {
         </a>
       </aside>
       <main className="content">{screen}</main>
-      <nav className="tabbar">{NAV.filter((n) => !n.wide).map((n) => (
+      <nav className="tabbar">{nav.filter((n) => !n.wide).map((n) => (
         <a key={n.key} href={`#/${n.key}`} className={active === n.key ? "active" : ""} aria-current={active === n.key ? "page" : undefined}>
           <n.icon size={22} strokeWidth={active === n.key ? 2.4 : 1.8} /><span>{n.label}</span>{badge(n.key)}
         </a>

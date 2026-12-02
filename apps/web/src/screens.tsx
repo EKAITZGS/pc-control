@@ -13,6 +13,7 @@ import { Bar, Dot, Header, PcArt, Sheet, Spark, Toggle } from "./ui";
 import { LiveView, liveSupported } from "./Live";
 import { AlertList } from "./Alerts";
 import { CenterCard, CenterRequests } from "./Center";
+import { Qr } from "./Qr";
 
 const OP_ICON = { SHUTDOWN: Power, RESTART: RotateCw, SLEEP: Moon } as const;
 
@@ -687,6 +688,7 @@ export function AddDevice({ data, go }: { data: Data; go: (p: string) => void })
                 {copied ? <Check size={20} className="accent" /> : <Copy size={20} />}
               </button>
             </div>
+            <Qr text={code.code} />
             <p className="muted small center-text"><Clock size={14} /> Válido durante {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")} · esperando al ordenador…</p>
           </>
         )}

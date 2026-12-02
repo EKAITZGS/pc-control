@@ -69,7 +69,7 @@ input:focus, select:focus { outline: none; border-color: var(--green); }
 .badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; background: var(--red); color: #fff; font: 700 10.5px/1 Inter, sans-serif; }
 .tabbar .badge { position: absolute; top: -4px; left: calc(50% + 5px); }
 .sidebar .badge { margin-left: auto; }
-.tabbar { position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; display: grid; grid-template-columns: repeat(5, 1fr);
+.tabbar { position: fixed; z-index: 20; left: 0; right: 0; bottom: 0; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr;
   background: rgba(11,11,11,0.94); backdrop-filter: blur(14px); border-top: 1px solid var(--border); padding: 8px 4px calc(8px + env(safe-area-inset-bottom)); }
 .tabbar a { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 10.5px; color: var(--muted); padding: 2px 0; }
 .tabbar a.active { color: var(--green); font-weight: 600; }
