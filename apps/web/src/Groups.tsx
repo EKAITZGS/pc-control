@@ -113,7 +113,7 @@ export function GroupDetail({ data, id, go }: { data: Data; id: string; go: (p: 
   }
 
   const all: [Action, string, typeof Power][] = [["SHUTDOWN", "Apagar", Power], ["RESTART", "Reiniciar", RotateCw], ["SLEEP", "Suspender", Moon], ["LOCK", "Bloquear", Lock], ["UNLOCK", "Desbloquear", LockOpen], ["DELETE", "Eliminar grupo", Trash2]];
-  const buttons = data.center ? all.filter(([a]) => a !== "DELETE") : all;
+  const buttons = all.filter(([a]) => a !== "DELETE"); // deleting the classroom is set apart below, admin only
   const done = orders.filter((o) => o.status === "COMPLETED").length;
 
   return (
@@ -141,6 +141,7 @@ export function GroupDetail({ data, id, go }: { data: Data; id: string; go: (p: 
       {pairing && <ClassCode groupId={id} name={group.name} joined={pcs.length} reload={data.reload} onClose={() => setPairing(false)} />}
       {msg && <p className="notice ok" role="status">{msg}</p>}
       {err && <p className="notice bad">{err}</p>}
+      {!data.center && <button className="btn danger-outline" disabled={busy} onClick={() => setConfirm("DELETE")}><Trash2 size={18} /> Eliminar aula</button>}
       </div>
 
       <section className="group-pcs">

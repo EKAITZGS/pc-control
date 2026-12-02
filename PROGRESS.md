@@ -125,3 +125,12 @@
 - Profesores solo con sus aulas (RLS + Worker + avisos), cabeceras de seguridad, registro de actividad con autor de cada orden, privilegios sobrantes revocados. Migraciones `20261202600000_teacher_groups` y `20261202700000_audit` (reversibles).
 - «Dispositivos» solo lista ordenadores sin aula.
 - Pruebas: 15 protocolo, 48 API, 2 web, agente compila; E2E 65/65 en producción. El directo sigue siendo solo ver (decisión del dueño).
+
+### 2026-12-02 — PC CONTROL 2.0, tanda 2: rediseño
+- Tokens de diseño en `styles.css` (paleta del documento 2.0, Inter + Manrope, radios, sombras, transiciones) y `prefers-reduced-motion`.
+- Panel: 4 indicadores reales (conectados, desconectados, con avisos, alertas nuevas) que filtran la lista; «Necesitan atención» (CPU/GPU ≥ 85 °C o disco < 10 % libre; nunca con sensores ausentes ni PCs apagados).
+- Mis ordenadores: filtros, buscador y una línea de datos reales por PC (CPU, RAM, temperatura, tiempo encendido / «visto hace…»).
+- Ficha del PC: «Ver pantalla» como acción principal, bloque Energía, hardware completo (GPU, cada disco). Quitado el botón «Encender (WoL)», que nunca funcionaba.
+- Aula: «Eliminar aula» separado de los controles. Títulos alineados a la izquierda en escritorio. Errores HTTP/red con mensajes comprensibles. Registro de actividad distingue «error» de «vacío».
+- Vista previa solo de desarrollo (`apps/web/dev/preview.html`, no se publica) para revisar pantallas en móvil y escritorio.
+- Pruebas: 7 web, 48 API, 15 protocolo; E2E 65/65 en producción. Sin revisar con la cuenta real del dueño.

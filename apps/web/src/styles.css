@@ -476,3 +476,4 @@ ul.card.apps-list { padding: 4px 16px; }
 .power-row .action { min-height: 76px; }
 @media (max-width: 420px) { .hero-card .pc-art.big { width: 96px; } }
 .hero-info, .hero-info .hero-status { text-align: left; justify-content: flex-start; }
+@media (min-width: 900px) { .screen-head.with-back .titles { text-align: left; } }

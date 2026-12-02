@@ -28,3 +28,13 @@ describe("uptime", () => {
     expect(uptime(3 * 86400 + 4 * 3600)).toBe("3 d 4 h");
   });
 });
+
+describe("errText", async () => {
+  const { errText } = await import("./api");
+  it("never shows raw HTTP or network errors", () => {
+    expect(errText("HTTP 502")).toMatch(/servidor no responde/);
+    expect(errText("HTTP 404")).toMatch(/Recarga/);
+    expect(errText("Failed to fetch")).toMatch(/Sin conexión/);
+    expect(errText(null)).toBe("");
+  });
+});

@@ -79,7 +79,10 @@ const ERRORS: Record<string, string> = {
   APP_NOT_FOUND: "Esa aplicación ya no está en el menú Inicio del PC",
   SCREEN_UNAVAILABLE: "No se puede ver la pantalla: el PC está bloqueado o mostrando un aviso de Windows",
 };
-export const errText = (e: string | null | undefined) => (e ? ERRORS[e] ?? e : "");
+export const errText = (e: string | null | undefined) => !e ? "" : ERRORS[e]
+  ?? (/^HTTP 5\d\d$/.test(e) ? "El servidor no responde ahora mismo. Inténtalo de nuevo en un momento."
+    : /^HTTP 4\d\d$/.test(e) ?"No se pudo completar. Recarga la página e inténtalo otra vez."
+    : /failed to fetch|networkerror|load failed/i.test(e) ? "Sin conexión con el servidor. Comprueba tu Internet." : e);
 export const DAY_SHORT = ["Dom", "Lun", "Mar", "Mié", "Jue", "Vie", "Sáb"];
 const DAY_LONG = ["Domingos", "Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábados"];
 
