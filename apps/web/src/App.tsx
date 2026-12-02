@@ -41,7 +41,7 @@ const NAV = [
   { key: "groups", label: "Aulas", desktop: "Aulas y grupos", icon: Users, dIcon: Users },
   { key: "admin", label: "Admin", desktop: "Administración", icon: ShieldCheck, dIcon: ShieldCheck },
   { key: "alerts", label: "Alertas", desktop: "Alertas", icon: Bell, dIcon: Bell },
-  { key: "devices", label: "Equipos", desktop: "Dispositivos", icon: Monitor, dIcon: Monitor },
+  { key: "devices", label: "Equipos", desktop: "Mis ordenadores", icon: Monitor, dIcon: Monitor },
   { key: "monitor", label: "Monitorización", desktop: "Monitorización", icon: Activity, dIcon: Activity, wide: true },
   { key: "automations", label: "Automat.", desktop: "Automatizaciones", icon: CalendarClock, dIcon: CalendarClock, wide: true },
   { key: "profile", label: "Perfil", desktop: "Configuración", icon: User, dIcon: Settings },

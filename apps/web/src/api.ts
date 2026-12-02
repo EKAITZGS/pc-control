@@ -88,6 +88,23 @@ export const gb = (b: number | null | undefined) => (b == null ? "—" : `${nf1.
 export const pct = (v: number | null | undefined) => (v == null ? "—" : `${Math.round(v)}%`);
 export const hhmm = (t: string | null) => (t ?? "").slice(0, 5);
 
+/** Problems worth a glance, from real readings only (a missing sensor is never a problem nor a 0). */
+export function issues(s: Status | undefined): string[] {
+  if (!s?.online) return [];
+  const out: string[] = [];
+  if (s.temperature_c != null && s.temperature_c >= 85) out.push(`CPU a ${Math.round(s.temperature_c)} °C`);
+  if (s.gpu_temperature_c != null && s.gpu_temperature_c >= 85) out.push(`GPU a ${Math.round(s.gpu_temperature_c)} °C`);
+  for (const d of s.disks ?? []) if (d.total_bytes > 0 && d.free_bytes / d.total_bytes < 0.1) out.push(`${d.name.replace(/\\$/, "")} casi lleno`);
+  return out;
+}
+
+/** "2 h 5 min" / "3 d 4 h" from seconds; null when unknown. */
+export function uptime(sec: number | null | undefined) {
+  if (sec == null) return null;
+  const m = Math.floor(sec / 60), h = Math.floor(m / 60), d = Math.floor(h / 24);
+  return d > 0 ? `${d} d ${h % 24} h` : h > 0 ? `${h} h ${m % 60} min` : `${m} min`;
+}
+
 export function ago(iso: string | null) {
   if (!iso) return "nunca";
   const s = Math.max(0, (Date.now() - Date.parse(iso)) / 1000);

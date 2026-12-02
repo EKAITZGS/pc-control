@@ -5,10 +5,10 @@ import {
 } from "lucide-react";
 import type { Session } from "@supabase/supabase-js";
 import {
-  AGENT_DOWNLOAD, DAY_SHORT, OP_LABEL, ago, api, diskTotals, errText, gb, osShort, pct, ramPct, runCommand, scheduleText, supabase,
+  AGENT_DOWNLOAD, DAY_SHORT, OP_LABEL, ago, api, diskTotals, errText, gb, issues, osShort, pct, ramPct, runCommand, scheduleText, supabase, uptime,
   type Device, type Group, type MetricPoint, type OpenApp, type Schedule,
 } from "./api";
-import { useWatch, type Data } from "./data";
+import { lastSeenAlert, useWatch, type Data } from "./data";
 import { Bar, Dot, Header, PcArt, Sheet, Spark, Toggle } from "./ui";
 import { LiveView, liveSupported } from "./Live";
 import { AlertList } from "./Alerts";
@@ -20,18 +20,23 @@ const OP_ICON = { SHUTDOWN: Power, RESTART: RotateCw, SLEEP: Moon } as const;
 
 // ============================================================ dashboard
 export function Dashboard({ data, name, go }: { data: Data; name: string; go: (p: string) => void }) {
-  const online = data.devices.filter((d) => data.status[d.id]?.online).length;
   const n = data.devices.length;
+  const online = data.devices.filter((d) => data.status[d.id]?.online).length;
+  const attention = data.devices.map((d) => ({ d, list: issues(data.status[d.id]) })).filter((x) => x.list.length);
+  const seen = lastSeenAlert(), unread = data.notes.filter((x) => x.id > seen).length;
+  const today = new Date().toLocaleDateString("es-ES", { weekday: "long", day: "numeric", month: "long" });
   return (
     <>
       <Header
-        title={<><span className="only-mobile">Hola, {name} 👋</span><span className="only-desktop">Dashboard</span></>}
-        sub={<><span className="only-mobile">Tienes {n} {n === 1 ? "ordenador" : "ordenadores"}</span><span className="only-desktop">Resumen de tus ordenadores</span></>}
+        title={`Hola, ${name}`}
+        sub={<span className="first-up">{today} · {n === 0 ? "sin ordenadores todavía" : online === n ? "todo conectado" : `${online} de ${n} conectados`}</span>}
         right={!data.center && <button className="btn primary small" aria-label="Añadir ordenador" onClick={() => go("/add")}><Plus size={18} /><span className="only-desktop">Añadir ordenador</span></button>}
       />
-      <div className="stats">
-        <Stat icon={<span className="stat-dot on" />} value={`${online} de ${n}`} label="Conectados" />
-        <Stat icon={<Clock size={22} className="amber" />} value={data.ops7d} label="Operaciones (7 días)" />
+      <div className="stats stats-4">
+        <Stat tone="on" value={online} label="Conectados" onClick={() => go("/devices?f=on")} />
+        <Stat tone="off" value={n - online} label="Desconectados" onClick={() => go("/devices?f=off")} />
+        <Stat tone={attention.length ? "warn" : "off"} value={attention.length} label="Con avisos" onClick={() => go("/devices?f=warn")} />
+        <Stat tone={unread ? "info" : "off"} value={unread} label="Alertas nuevas" onClick={() => go("/alerts")} />
       </div>
       <div className="chips only-mobile-flex">
         <button className="chip device-chip" onClick={() => go("/monitor")}><Cpu size={16} />Monitorización</button>
@@ -39,6 +44,18 @@ export function Dashboard({ data, name, go }: { data: Data; name: string; go: (p
       </div>
       <div className="dash-grid">
         <div className="stack">
+          {attention.length > 0 && (
+            <section className="card list-card attention">
+              <h2>Necesitan atención</h2>
+              {attention.slice(0, 5).map(({ d, list }) => (
+                <button key={d.id} className="pc-row" onClick={() => go(`/devices/${d.id}`)}>
+                  <Thermometer size={20} className="amber" />
+                  <span className="pc-row-main"><strong>{d.name}</strong><span className="pc-row-sub amber">{list.join(" · ")}</span></span>
+                  <ChevronRight size={20} className="muted" />
+                </button>
+              ))}
+            </section>
+          )}
           {data.groups.length > 0 && (
             <section>
               <h2>Aulas</h2>
@@ -56,31 +73,59 @@ export function Dashboard({ data, name, go }: { data: Data; name: string; go: (p
               </div>
             </section>
           )}
-          {data.groups.length === 0 && <DeviceList data={data} go={go} title="Tus ordenadores" limit={3} />}
+          {data.groups.length === 0 && <DeviceList data={data} go={go} title="Tus ordenadores" limit={4} />}
         </div>
         <section className="card alerts-panel">
           <div className="panel-head"><h2>Últimas alertas</h2><button className="link" onClick={() => go("/alerts")}>Ver todas</button></div>
-          <AlertList data={data} notes={data.notes} go={go} limit={3} />
+          <AlertList data={data} notes={data.notes} go={go} limit={4} />
         </section>
       </div>
     </>
   );
 }
 
-function Stat({ icon, value, label }: { icon: ReactNode; value: number | string; label: string }) {
-  return <div className="card stat"><div className="stat-icon">{icon}</div><div><strong>{value}</strong><span>{label}</span></div></div>;
+function Stat({ tone, value, label, onClick }: { tone: "on" | "off" | "warn" | "info"; value: number | string; label: string; onClick?: () => void }) {
+  return (
+    <button className={`card stat stat-${tone}`} onClick={onClick}>
+      <span className="stat-label"><span className="stat-dot" />{label}</span>
+      <strong>{value}</strong>
+    </button>
+  );
 }
 
-export function DeviceList({ data, go, title, limit = Infinity }: { data: Data; go: (p: string) => void; title: string; limit?: number }) {
-  const [q, setQ] = useState("");
+const FILTERS = [["all", "Todos"], ["on", "Conectados"], ["off", "Desconectados"], ["warn", "Con avisos"]] as const;
+type Filter = (typeof FILTERS)[number][0];
+
+/** One line of real readings for a PC: live metrics when connected, last contact when not. */
+function metricsLine(d: Device, s: Data["status"][string] | undefined) {
+  if (!s?.online) return s?.last_seen_at ? `Visto ${ago(s.last_seen_at)}` : "Nunca se ha conectado";
+  const up = uptime(s.uptime_seconds), ram = ramPct(s);
+  const parts = [s.cpu_percent != null && `CPU ${pct(s.cpu_percent)}`, ram != null && `RAM ${pct(ram)}`,
+    s.temperature_c != null && `${Math.round(s.temperature_c)} °C`, up && `encendido ${up}`];
+  return parts.filter(Boolean).join(" · ") || osShort(d, s);
+}
+
+export function DeviceList({ data, go, title, limit = Infinity, filter: initial = "all" }: { data: Data; go: (p: string) => void; title: string; limit?: number; filter?: Filter }) {
+  const [q, setQ] = useState(""), [filter, setFilter] = useState<Filter>(initial);
   // PCs in a classroom live under Aulas (with their room); here only the ones without one.
   const loose = data.devices.filter((d) => !d.group_id), inRooms = data.devices.length - loose.length;
-  const found = loose.filter((d) => d.name.toLocaleLowerCase("es").includes(q.trim().toLocaleLowerCase("es")));
-  const shown = found.slice(0, limit);
+  const pass = (d: Device) => {
+    const s = data.status[d.id];
+    return filter === "all" || (filter === "on" ? !!s?.online : filter === "off" ? !s?.online : issues(s).length > 0);
+  };
+  const found = loose.filter((d) => pass(d) && d.name.toLocaleLowerCase("es").includes(q.trim().toLocaleLowerCase("es")));
+  const shown = found.slice(0, limit), full = limit === Infinity;
   return (
     <section className="card list-card">
       <h2>{title}</h2>
-      {loose.length > 8 && <input className="list-search" type="search" placeholder="Buscar ordenador" aria-label="Buscar ordenador" value={q} onChange={(e) => setQ(e.target.value)} />}
+      {full && loose.length > 1 && (
+        <div className="list-tools">
+          <div className="chips" role="group" aria-label="Filtrar ordenadores">
+            {FILTERS.map(([k, label]) => <button key={k} aria-pressed={filter === k} className={`chip ${filter === k ? "active" : ""}`} onClick={() => setFilter(k)}>{label}</button>)}
+          </div>
+          {loose.length > 6 && <input className="list-search" type="search" placeholder="Buscar ordenador" aria-label="Buscar ordenador" value={q} onChange={(e) => setQ(e.target.value)} />}
+        </div>
+      )}
       {loose.length > 0 && shown.length === 0 && <p className="muted center-text">Ningún ordenador coincide.</p>}
       {data.loaded && loose.length === 0 && inRooms > 0 && (
         <div className="empty">
@@ -97,13 +142,15 @@ export function DeviceList({ data, go, title, limit = Infinity }: { data: Data; 
         </div>
       )}
       {shown.map((d) => {
-        const s = data.status[d.id], on = !!s?.online;
+        const s = data.status[d.id], on = !!s?.online, warn = issues(s);
         return (
           <button key={d.id} className="pc-row" onClick={() => go(`/devices/${d.id}`)}>
             <PcArt online={on} />
             <span className="pc-row-main">
               <strong>{d.name}</strong>
-              <span className="pc-row-sub"><Dot on={on} /><span className={on ? "accent" : "muted"}>{on ? "Conectado" : "Desconectado"}</span><span className="muted"> • {osShort(d, s)}</span></span>
+              <span className="pc-row-sub"><Dot on={on} /><span className={on ? "accent" : "muted"}>{on ? "Conectado" : "Desconectado"}</span>
+                {warn.length > 0 && <span className="amber"> · {warn[0]}</span>}</span>
+              <span className="pc-row-metrics muted">{metricsLine(d, s)}</span>
             </span>
             <ChevronRight size={20} className="muted" />
           </button>
@@ -115,11 +162,13 @@ export function DeviceList({ data, go, title, limit = Infinity }: { data: Data; 
 }
 
 export function Devices({ data, go }: { data: Data; go: (p: string) => void }) {
+  const n = data.devices.filter((d) => !d.group_id).length;
+  const f = new URLSearchParams(location.hash.split("?")[1] ?? "").get("f");
   return (
     <>
-      <Header title="Dispositivos" sub={(() => { const n = data.devices.filter((d) => !d.group_id).length; return `${n} ${n === 1 ? "ordenador" : "ordenadores"} sin aula`; })()}
+      <Header title="Mis ordenadores" sub={`${n} ${n === 1 ? "ordenador" : "ordenadores"}${data.groups.length ? " sin aula" : ""}`}
         right={!data.center && <button className="btn primary small" aria-label="Añadir ordenador" onClick={() => go("/add")}><Plus size={18} /><span className="only-desktop">Añadir ordenador</span></button>} />
-      <DeviceList data={data} go={go} title="Mis ordenadores" />
+      <DeviceList data={data} go={go} title="Ordenadores" filter={FILTERS.some(([k]) => k === f) ? (f as Filter) : "all"} />
     </>
   );
 }
