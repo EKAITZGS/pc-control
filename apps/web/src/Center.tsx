@@ -190,10 +190,12 @@ const STATE = { pending: "Pendiente", approved: "Aprobada", rejected: "Rechazada
 
 /** Owner-only screen: always reachable, even with nothing to decide. */
 export function Admin({ data, go }: { data: Data; go: (p: string) => void }) {
-  const done = data.requests.filter((r) => r.status !== "pending");
+  const mine = data.myRequest?.user_id; // the owner's own row exists only in test mode
+  const done = data.requests.filter((r) => r.status !== "pending" && r.user_id !== mine);
   return (
     <>
       <Header title="Administración" sub="Cuentas de centro y de empresa" />
+      <TestMode data={data} />
       {data.pending?.length ? <CenterRequests data={data} /> : <p className="muted">No hay solicitudes pendientes. Cuando alguien pida una cuenta de centro o de empresa, te llegará un aviso y aparecerá aquí.</p>}
       {done.length > 0 && (
         <section className="card center-card">
@@ -207,6 +209,38 @@ export function Admin({ data, go }: { data: Data; go: (p: string) => void }) {
         </section>
       )}
     </>
+  );
+}
+
+/** Owner only: turn their own account into a real school or company to try everything, and back. */
+function TestMode({ data }: { data: Data }) {
+  const cur = data.myRequest?.status === "approved" ? data.myRequest.kind ?? "center" : null;
+  const [busy, setBusy] = useState(false), [err, setErr] = useState(""), [off, setOff] = useState(false);
+  async function set(kind: OrgKind | null) {
+    setBusy(true); setErr("");
+    try { await api("/api/center/test-mode", { method: "POST", body: JSON.stringify({ kind }) }); data.reload(); }
+    catch (e) { setErr(errText((e as Error).message)); }
+    setBusy(false); setOff(false);
+  }
+  return (
+    <section className="card center-card">
+      <div><strong>Modo prueba</strong><small className="muted block">Convierte tu cuenta en centro o empresa de verdad para probarlo todo: {`${TERMS.center.groups.toLowerCase()}/${TERMS.company.groups.toLowerCase()}`}, invitaciones y bloqueos. Al apagarlo vuelves a ser solo propietario.</small></div>
+      <div className="segmented" role="group" aria-label="Modo prueba">
+        <button aria-pressed={cur === null} className={cur === null ? "active" : ""} disabled={busy} onClick={() => cur !== null && (data.teachers.length ? setOff(true) : set(null))}>Apagado</button>
+        {(["center", "company"] as const).map((k) => (
+          <button key={k} aria-pressed={cur === k} className={cur === k ? "active" : ""} disabled={busy || cur === k} onClick={() => set(k)}>{TERMS[k].org}</button>
+        ))}
+      </div>
+      {cur && <p className="notice">Activo: tu cuenta funciona como <b>{TERMS[cur].org.toLowerCase()}</b>. Mira {TERMS[cur].groups} y {TERMS[cur].members} en el menú.</p>}
+      {err && <p className="notice bad">{err}</p>}
+      {off && (
+        <Sheet title="¿Apagar el modo prueba?" onClose={() => setOff(false)}>
+          <p className="muted">Se quitarán los {data.teachers.length} miembros de prueba y las invitaciones pendientes: dejarán de ver tus ordenadores. Tus {TERMS.center.groups.toLowerCase()}/grupos y ordenadores se quedan.</p>
+          <button className="btn danger-fill" disabled={busy} onClick={() => set(null)}>Apagar</button>
+          <button className="btn" onClick={() => setOff(false)}>Cancelar</button>
+        </Sheet>
+      )}
+    </section>
   );
 }
 

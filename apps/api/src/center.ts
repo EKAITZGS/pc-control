@@ -102,6 +102,31 @@ export async function centerRoute(req: Request, env: SupabaseEnv & PushEnv, me: 
     throw new Error(`join_center failed: ${res.status} ${text}`);
   }
 
+  // Test mode, platform owner only: their own account becomes a real school or company to try the flow, and back.
+  // Turning it off also removes the test members and invitations, so nobody keeps seeing the owner's PCs.
+  if (pathname === "/api/center/test-mode" && req.method === "POST") {
+    const owner = await db(env, `app_admins?user_id=eq.${me}&select=user_id`);
+    if (!owner.ok) throw new Error(`owner lookup failed: ${owner.status}`);
+    if (!((await owner.json()) as unknown[]).length || me !== account) return err(403, "NOT_OWNER");
+    const kind = ((await req.json().catch(() => null)) as { kind?: unknown } | null)?.kind ?? null;
+    if (kind !== null && kind !== "center" && kind !== "company") return err(400, "INVALID_KIND");
+    const del = await db(env, `center_requests?user_id=eq.${me}`, { method: "DELETE" });
+    if (!del.ok) throw new Error(`test mode reset failed: ${del.status}`);
+    if (kind === null) {
+      for (const t of ["center_members", "center_invites"]) {
+        const r = await db(env, `${t}?owner_id=eq.${me}`, { method: "DELETE" });
+        if (!r.ok) throw new Error(`test mode cleanup failed: ${t} ${r.status}`);
+      }
+      return new Response(null, { status: 204 });
+    }
+    const name = kind === "company" ? "Empresa de prueba" : "Centro de prueba";
+    const ins = await db(env, "rpc/request_org", { method: "POST", body: JSON.stringify({ p_user: me, p_name: name, p_kind: kind }) });
+    if (!ins.ok) throw new Error(`test mode request failed: ${ins.status} ${await ins.text()}`);
+    const ok = await db(env, `center_requests?user_id=eq.${me}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ status: "approved" }) });
+    if (!ok.ok) throw new Error(`test mode approve failed: ${ok.status}`);
+    return new Response(null, { status: 204 });
+  }
+
   // Ask to be a school or a company; the platform owner is told on their phone. Until then the account works as personal.
   if (pathname === "/api/center/request" && req.method === "POST") {
     if (me !== account) return err(403, "ADMIN_ONLY");

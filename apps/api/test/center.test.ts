@@ -50,6 +50,20 @@ describe("center", () => {
     expect(calls).toHaveLength(0);
     expect((await call(`requests/${T}`, { approve: true })).status).toBe(403);
   });
+  it("test mode is for the platform owner only, and turning it off removes test members and invitations", async () => {
+    const call = (body: object, me = U) => centerRoute(new Request("https://x/api/center/test-mode", { method: "POST", body: JSON.stringify(body) }), env, me, me);
+    let calls = fake(() => Response.json([]));
+    expect((await call({ kind: "company" })).status).toBe(403); // not the owner
+    expect(calls.every((c) => c.startsWith("GET"))).toBe(true);
+    calls = fake((u) => u.includes("app_admins") ? Response.json([{ user_id: U }]) : new Response(null, { status: 204 }));
+    expect((await call({ kind: "club" })).status).toBe(400);
+    expect((await call({ kind: "company" })).status).toBe(204);
+    expect(calls.some((c) => c.includes("rpc/request_org"))).toBe(true);
+    calls = fake((u) => u.includes("app_admins") ? Response.json([{ user_id: U }]) : new Response(null, { status: 204 }));
+    expect((await call({ kind: null })).status).toBe(204);
+    expect(calls.some((c) => c.startsWith("DELETE") && c.includes(`center_members?owner_id=eq.${U}`))).toBe(true);
+    expect(calls.some((c) => c.startsWith("DELETE") && c.includes(`center_invites?owner_id=eq.${U}`))).toBe(true);
+  });
   it("an alert is stored for the center and reaches the teachers' phones too", async () => {
     const calls = fake((u) => u.includes("center_members") ? Response.json([{ member_id: T }]) : u.includes("push_subscriptions") ? Response.json([]) : new Response(null, { status: 201 }));
     await notify(env, U, null, "t", "b");
