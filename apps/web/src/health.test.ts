@@ -29,6 +29,18 @@ describe("uptime", () => {
   });
 });
 
+describe("fleetHealth", async () => {
+  const { fleetHealth } = await import("./api");
+  it("averages only connected PCs that report the reading, and says how many", () => {
+    const h = fleetHealth([base, { ...base, cpu_percent: 50 }, { ...base, online: false, cpu_percent: 99 }, { ...base, cpu_percent: null }, undefined]);
+    expect(h.online).toBe(3);
+    expect(h.cpu).toEqual({ v: 30, n: 2 });
+  });
+  it("gives no average at all when nothing is connected", () => {
+    expect(fleetHealth([{ ...base, online: false }])).toEqual({ online: 0, cpu: null, ram: null, disk: null });
+  });
+});
+
 describe("errText", async () => {
   const { errText } = await import("./api");
   it("never shows raw HTTP or network errors", () => {

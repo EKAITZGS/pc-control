@@ -18,7 +18,7 @@ export type Status = {
   device_id: string; online: boolean; last_seen_at: string | null; cpu_percent: number | null;
   ram_used_bytes: number | null; ram_total_bytes: number | null; temperature_c: number | null; gpu_temperature_c: number | null;
   uptime_seconds: number | null; disks: { name: string; total_bytes: number; free_bytes: number }[] | null;
-  system_info: { os?: string; cpu_model?: string; sleep_supported?: boolean } | null;
+  system_info: { os?: string; cpu_model?: string; sleep_supported?: boolean; agent_version?: string } | null;
 };
 export type Command = {
   id: string; device_id: string; operation: string; status: string; created_at: string; error: string | null;
@@ -141,4 +141,14 @@ export function diskTotals(s?: Status) {
   return { total, used: total - free, free, pct: total ? ((total - free) / total) * 100 : 0 };
 }
 export const ramPct = (s?: Status) => (s?.ram_total_bytes ? ((s.ram_used_bytes ?? 0) / s.ram_total_bytes) * 100 : null);
+
+/** Averages over connected PCs that actually report each reading (offline or missing ones never count as 0); `n` says how many took part. */
+export function fleetHealth(statuses: (Status | undefined)[]) {
+  const live = statuses.filter((s): s is Status => !!s?.online);
+  const avg = (vals: (number | null)[]) => {
+    const v = vals.filter((x): x is number => x != null);
+    return v.length ? { v: v.reduce((a, b) => a + b, 0) / v.length, n: v.length } : null;
+  };
+  return { online: live.length, cpu: avg(live.map((s) => s.cpu_percent)), ram: avg(live.map(ramPct)), disk: avg(live.map((s) => diskTotals(s)?.pct ?? null)) };
+}
 export const osShort = (d: Device, s?: Status) => (s?.system_info?.os ?? d.os_version ?? "Windows").replace(/\s*\(build.*\)/, "").replace(/ (Professional|Pro)\b.*/, " Pro");

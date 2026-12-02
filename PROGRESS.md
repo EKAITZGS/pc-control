@@ -134,3 +134,8 @@
 - Aula: «Eliminar aula» separado de los controles. Títulos alineados a la izquierda en escritorio. Errores HTTP/red con mensajes comprensibles. Registro de actividad distingue «error» de «vacío».
 - Vista previa solo de desarrollo (`apps/web/dev/preview.html`, no se publica) para revisar pantallas en móvil y escritorio.
 - Pruebas: 7 web, 48 API, 15 protocolo; E2E 65/65 en producción. Sin revisar con la cuenta real del dueño.
+
+### 2026-12-02 — PC CONTROL 2.1: rediseño profesional (ver `docs/UX-2.1.md`)
+- La cuenta del propietario ya no es centro: sin Aulas ni invitar profesores; mantiene Administración.
+- Sistema de diseño (componentes en `ui.tsx`, CSS en un solo archivo), navegación por permisos, panel nuevo, tabla de equipos, ficha con 7 pestañas, página de control remoto (solo ver, con estado/fps/pantalla completa/reconectar), monitorización y automatizaciones con próxima ejecución y resultados.
+- Pruebas: 9 web, 48 API, build correcto, 99 combinaciones pantalla × ancho sin desbordes. **Sin desplegar.**

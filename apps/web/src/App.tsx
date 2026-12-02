@@ -1,16 +1,18 @@
 import { useEffect, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
-import { Activity, Bell, CalendarClock, ShieldCheck, ChevronRight, House, LayoutDashboard, Monitor, Settings, User, Users } from "lucide-react";
+import {
+  Activity, Bell, CalendarClock, ChevronRight, GraduationCap, House, Monitor, MonitorPlay, ShieldCheck, User, Users, type LucideIcon,
+} from "lucide-react";
 import { supabase } from "./api";
 import { Auth, NewPassword } from "./Auth";
-import { lastSeenAlert, useData, useOnline, useRoute } from "./data";
+import { lastSeenAlert, useData, useOnline, useRoute, type Data } from "./data";
 import { Alerts } from "./Alerts";
-import { Admin, CenterView } from "./Center";
+import { Admin, CenterCard, CenterView } from "./Center";
 import { LinkPc } from "./Link";
-import { AddDevice, Automations, Dashboard, DeviceDetail, Devices, Monitoring, Profile } from "./screens";
+import { AddDevice, Automations, Dashboard, DeviceDetail, Devices, Monitoring, Profile, Remote } from "./screens";
 import { Parental } from "./Parental";
 import { GroupDetail, Groups } from "./Groups";
-import { Logo } from "./ui";
+import { Header, Logo } from "./ui";
 
 export default function App() {
   const [session, setSession] = useState<Session | null | undefined>(undefined);
@@ -28,6 +30,7 @@ export default function App() {
 
   return (
     <>
+      <a className="skip-link" href="#main">Saltar al contenido</a>
       {!online && <div className="offline-banner" role="status">Sin conexión a Internet · los datos pueden no estar actualizados</div>}
       {session === undefined ? <div className="boot"><Logo size={28} /></div>
         : recovery && session ? <NewPassword onDone={() => setRecovery(false)} />
@@ -36,16 +39,38 @@ export default function App() {
   );
 }
 
-const NAV = [
-  { key: "", label: "Inicio", desktop: "Dashboard", icon: House, dIcon: LayoutDashboard },
-  { key: "groups", label: "Aulas", desktop: "Aulas y grupos", icon: Users, dIcon: Users },
-  { key: "admin", label: "Admin", desktop: "Administración", icon: ShieldCheck, dIcon: ShieldCheck },
-  { key: "alerts", label: "Alertas", desktop: "Alertas", icon: Bell, dIcon: Bell },
-  { key: "devices", label: "Equipos", desktop: "Equipos", icon: Monitor, dIcon: Monitor },
-  { key: "monitor", label: "Monitorización", desktop: "Monitorización", icon: Activity, dIcon: Activity, wide: true },
-  { key: "automations", label: "Automat.", desktop: "Automatizaciones", icon: CalendarClock, dIcon: CalendarClock, wide: true },
-  { key: "profile", label: "Perfil", desktop: "Configuración", icon: User, dIcon: Settings },
-];
+type Item = { key: string; label: string; short?: string; icon: LucideIcon };
+type Role = { center: boolean; centerAdmin: boolean; owner: boolean };
+
+/** What this account can use, from real data: teachers and center admins see classrooms; only the platform owner sees Administration. */
+function roleOf(data: Data): Role {
+  const centerAdmin = !data.center && (data.myRequest?.status === "approved" || data.groups.length > 0);
+  return { center: !!data.center || centerAdmin, centerAdmin, owner: data.pending !== null };
+}
+
+function sections(r: Role): { title: string; items: Item[] }[] {
+  const out = [{
+    title: "Workspace", items: [
+      { key: "", label: "Inicio", icon: House },
+      ...(r.center ? [{ key: "groups", label: "Aulas", icon: Users }] : []),
+      { key: "devices", label: "Equipos", icon: Monitor },
+      { key: "remote", label: "Control remoto", short: "Control", icon: MonitorPlay },
+      { key: "monitor", label: "Monitorización", icon: Activity },
+      { key: "automations", label: "Automatizaciones", icon: CalendarClock },
+      { key: "alerts", label: "Alertas", icon: Bell },
+    ],
+  }];
+  if (r.centerAdmin) out.push({ title: "Centro", items: [{ key: "teachers", label: "Profesores", icon: GraduationCap }] });
+  if (r.owner) out.push({ title: "Plataforma", items: [{ key: "admin", label: "Administración", short: "Admin", icon: ShieldCheck }] });
+  return out;
+}
+
+/** Phone tab bar: five places at most, chosen by role. The rest is one tap away from Inicio. */
+function mobileKeys(r: Role) {
+  if (r.center) return ["", "groups", "devices", "alerts", "profile"];
+  if (r.owner) return ["", "devices", "alerts", "admin", "profile"];
+  return ["", "devices", "remote", "alerts", "profile"];
+}
 
 function Shell({ session }: { session: Session }) {
   const data = useData();
@@ -55,24 +80,33 @@ function Shell({ session }: { session: Session }) {
   const name = data.profile?.display_name || (session.user.email ?? "").split("@")[0];
   const active = section === "add" || section === "parental" || section === "link" ? "devices" : section === "join" ? "profile" : section ?? "";
 
-  const isCenter = !!(data.center || data.myRequest?.status === "approved" || data.groups.length); // the platform owner is not a center
-  const nav = NAV.filter((n) => (n.key !== "groups" || isCenter) && (n.key !== "admin" || data.pending !== null));
+  const role = roleOf(data);
+  const nav = sections(role);
+  const all: Item[] = [...nav.flatMap((s) => s.items), { key: "profile", label: "Perfil", icon: User }];
+  const tabs = mobileKeys(role).map((k) => all.find((i) => i.key === k)).filter((i): i is Item => !!i);
   const seen = lastSeenAlert();
-  const unread = data.notes.filter((n) => n.id > seen).length + (data.pending?.length ?? 0);
-  const badge = (key: string) => key === "alerts" && unread > 0 && section !== "alerts" && <b className="badge" aria-label={`${unread} sin leer`}>{unread > 99 ? "99+" : unread}</b>;
+  const unread = data.notes.filter((n) => n.id > seen).length;
+  const badge = (key: string) => {
+    const n = key === "alerts" ? unread : key === "admin" ? data.pending?.length ?? 0 : 0;
+    return n > 0 && section !== key && <b className="badge" aria-label={`${n} pendientes`}>{n > 99 ? "99+" : n}</b>;
+  };
+  const account = data.center ? `Profesor · ${data.center.center_name}` : role.centerAdmin ? data.myRequest?.center_name ?? "Centro educativo"
+    : role.owner ? "Propietario" : "Espacio personal";
 
   let screen;
   switch (section) {
-    case "devices": screen = id ? <DeviceDetail data={data} id={id} go={go} /> : <Devices data={data} go={go} />; break;
+    case "devices": screen = id ? <DeviceDetail data={data} id={id} go={go} tab={route[2]} /> : <Devices data={data} go={go} />; break;
     case "groups": screen = !id ? <Groups data={data} go={go} />
       : route[2] === "settings" && data.groups.some((g) => g.id === id) ? <Parental key={id} data={data} id={id} group={data.groups.find((g) => g.id === id)} />
       : <GroupDetail key={id} data={data} id={id} go={go} />; break;
+    case "remote": screen = <Remote data={data} go={go} />; break;
     case "monitor": screen = <Monitoring data={data} id={id} go={go} />; break;
     case "automations": screen = <Automations data={data} />; break;
+    case "teachers": screen = role.centerAdmin ? <><Header title="Profesores" sub="Invita profesores y elige qué aulas ve cada uno" /><CenterCard data={data} /></> : <Dashboard data={data} name={name} go={go} />; break;
     case "join": case "profile": screen = <Profile data={data} session={session} name={name} />; break;
     case "add": screen = data.center ? <Devices data={data} go={go} /> : <AddDevice data={data} go={go} />; break;
     case "link": screen = <LinkPc data={data} go={go} />; break;
-    case "admin": screen = data.pending !== null ? (id ? <CenterView id={id} go={go} /> : <Admin data={data} go={go} />) : <Dashboard data={data} name={name} go={go} />; break;
+    case "admin": screen = role.owner ? (id ? <CenterView id={id} go={go} /> : <Admin data={data} go={go} />) : <Dashboard data={data} name={name} go={go} />; break;
     case "alerts": screen = <Alerts data={data} go={go} />; break;
     case "parental": screen = id ? <Parental data={data} id={id} /> : <Devices data={data} go={go} />; break;
     default: screen = <Dashboard data={data} name={name} go={go} />;
@@ -80,23 +114,32 @@ function Shell({ session }: { session: Session }) {
 
   return (
     <div className="shell">
-      <aside className="sidebar">
-        <Logo size={20} />
-        <nav>{nav.map((n) => (
-          <a key={n.key} href={`#/${n.key}`} className={active === n.key ? "active" : ""} aria-current={active === n.key ? "page" : undefined}>
-            <n.dIcon size={20} />{n.desktop}{badge(n.key)}
-          </a>
-        ))}</nav>
-        <a className="sidebar-user" href="#/profile">
+      <aside className="sidebar" aria-label="Navegación principal">
+        <Logo size={18} />
+        <div className="workspace"><span className="dot on" aria-hidden /><span className="grow"><strong>{account}</strong>
+          <small className="muted">{data.devices.length} {data.devices.length === 1 ? "equipo" : "equipos"}</small></span></div>
+        <nav>
+          {nav.map((s) => (
+            <div key={s.title} className="nav-section">
+              <p className="nav-title">{s.title}</p>
+              {s.items.map((n) => (
+                <a key={n.key} href={`#/${n.key}`} className={active === n.key ? "active" : ""} aria-current={active === n.key ? "page" : undefined}>
+                  <n.icon size={18} aria-hidden />{n.label}{badge(n.key)}
+                </a>
+              ))}
+            </div>
+          ))}
+        </nav>
+        <a className={`sidebar-user ${active === "profile" ? "active" : ""}`} href="#/profile" aria-current={active === "profile" ? "page" : undefined}>
           <span className="avatar">{name.slice(0, 1).toUpperCase()}</span>
-          <span className="grow"><strong>{name}</strong><small>{data.center ? `Profesor · ${data.center.center_name}` : data.pending ? "Propietario" : data.myRequest?.status === "approved" ? "Centro educativo" : "Mi cuenta"}</small></span>
-          <ChevronRight size={18} />
+          <span className="grow"><strong>{name}</strong><small>Perfil y configuración</small></span>
+          <ChevronRight size={16} className="muted" aria-hidden />
         </a>
       </aside>
-      <main className="content">{screen}</main>
-      <nav className="tabbar">{nav.filter((n) => !n.wide).map((n) => (
+      <main className="content" id="main">{screen}</main>
+      <nav className="tabbar" aria-label="Navegación principal">{tabs.map((n) => (
         <a key={n.key} href={`#/${n.key}`} className={active === n.key ? "active" : ""} aria-current={active === n.key ? "page" : undefined}>
-          <n.icon size={22} strokeWidth={active === n.key ? 2.4 : 1.8} /><span>{n.label}</span>{badge(n.key)}
+          <n.icon size={22} strokeWidth={active === n.key ? 2.4 : 1.8} aria-hidden /><span>{n.short ?? n.label}</span>{badge(n.key)}
         </a>
       ))}</nav>
     </div>

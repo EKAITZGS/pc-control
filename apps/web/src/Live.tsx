@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Maximize2 } from "lucide-react";
 import { api, errText } from "./api";
 
 export const liveSupported = typeof window !== "undefined" && "VideoDecoder" in window;
@@ -31,22 +32,42 @@ export function configFrom(nals: Uint8Array[]): VideoDecoderConfig | null {
   return { codec: `avc1.${hex(sps[1])}${hex(sps[2])}${hex(sps[3])}`, description: avcC, optimizeForLatency: true };
 }
 
-/** View-only live video of the PC's screen. Opening it starts the capture on the PC; closing it stops it. */
+/**
+ * View-only live video of the PC's screen. Opening it starts the capture on the PC; closing it stops it.
+ * Status, frame rate and resolution come from the frames actually received. There is no mouse or keyboard.
+ */
 export function LiveView({ deviceId, name }: { deviceId: string; name: string }) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const [live, setLive] = useState(false), [err, setErr] = useState("");
+  const canvas = useRef<HTMLCanvasElement>(null), wrap = useRef<HTMLDivElement>(null);
+  const [live, setLive] = useState(false), [err, setErr] = useState(""), [full, setFull] = useState(false);
+  const [attempt, setAttempt] = useState(0), [stats, setStats] = useState<{ fps: number; w: number; h: number } | null>(null);
+
+  // iPhone only allows real fullscreen for <video>: there the fixed black overlay (CSS) is what fills the screen.
+  function toggleFull() {
+    const next = !full;
+    setFull(next);
+    if (next) wrap.current?.requestFullscreen?.().catch(() => { /* iPhone: CSS overlay only */ });
+    else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+  }
+  useEffect(() => {
+    const off = () => { if (!document.fullscreenElement) setFull(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setFull(false); };
+    document.addEventListener("fullscreenchange", off); document.addEventListener("keydown", esc);
+    return () => { document.removeEventListener("fullscreenchange", off); document.removeEventListener("keydown", esc); };
+  }, []);
 
   useEffect(() => {
-    let ws: WebSocket | undefined, dec: VideoDecoder | undefined, closed = false, waitKey = true;
+    let ws: WebSocket | undefined, dec: VideoDecoder | undefined, closed = false, waitKey = true, frames = 0;
+    setErr(""); setLive(false); setStats(null);
     const ping = setInterval(() => ws?.readyState === WebSocket.OPEN && ws.send("ping"), 20_000); // keeps the PC streaming
-    const fail = (m: string) => { if (!closed) { setErr(m); setLive(false); } };
+    const meter = setInterval(() => { const c = canvas.current; if (c && frames) setStats({ fps: frames, w: c.width, h: c.height }); frames = 0; }, 1000);
+    const fail = (m: string) => { if (!closed) { setErr(m); setLive(false); setStats(null); } };
     (async () => {
       try {
         const { ticket } = await api<{ ticket: string }>(`/api/devices/${deviceId}/live`, { method: "POST" });
         if (closed) return;
         ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/api/live/${deviceId}?t=${ticket}`);
         ws.binaryType = "arraybuffer";
-        ws.onclose = () => fail("El directo se ha cortado. Vuelve a abrirlo.");
+        ws.onclose = () => fail("El directo se ha cortado.");
         ws.onmessage = (e) => {
           const b = new Uint8Array(e.data as ArrayBuffer), key = b[0] === 1, nals = nalUnits(b.subarray(1));
           if (!dec && key) {
@@ -56,9 +77,9 @@ export function LiveView({ deviceId, name }: { deviceId: string; name: string })
               output: (f) => {
                 const c = canvas.current;
                 if (c) { if (c.width !== f.displayWidth) { c.width = f.displayWidth; c.height = f.displayHeight; } c.getContext("2d")!.drawImage(f, 0, 0); }
-                f.close(); setLive(true);
+                f.close(); frames++; setLive(true);
               },
-              error: (x) => fail(`Este móvil no puede reproducir el directo (${x.message}).`),
+              error: (x) => fail(`Este navegador no puede reproducir el directo (${x.message}).`),
             });
             dec.configure(cfg);
           }
@@ -70,16 +91,24 @@ export function LiveView({ deviceId, name }: { deviceId: string; name: string })
         };
       } catch (e) { fail(errText((e as Error).message)); }
     })();
-    return () => { closed = true; clearInterval(ping); ws?.close(); try { dec?.close(); } catch { /* closed */ } };
-  }, [deviceId]);
+    return () => { closed = true; clearInterval(ping); clearInterval(meter); ws?.close(); try { dec?.close(); } catch { /* closed */ } };
+  }, [deviceId, attempt]);
 
   return (
-    <>
-      {err && <p className="notice bad">{err}</p>}
-      <div className="live-wrap">
-        <canvas ref={canvas} className="screen-shot" aria-label={`Pantalla de ${name} en directo`} />
-        {live ? <span className="live-badge">● En directo</span> : !err && <div className="apps-loading live-wait"><span className="spinner" /> Conectando con el PC…</div>}
+    <div className="live">
+      <div className="live-bar" role="status">
+        <span className={`live-state ${err ? "bad" : live ? "on" : ""}`}><i aria-hidden />{err ? "Desconectado" : live ? "En directo" : "Conectando…"}</span>
+        {stats && <span className="muted small">{stats.w} × {stats.h} · {stats.fps} fps</span>}
+        <span className="grow" />
+        {err && <button className="btn small" onClick={() => setAttempt((n) => n + 1)}>Reconectar</button>}
+        <button className="btn small" disabled={!live} onClick={toggleFull}><Maximize2 size={16} />Pantalla completa</button>
       </div>
-    </>
+      {err && <p className="notice bad">{err}</p>}
+      <div ref={wrap} className={`live-wrap${full ? " live-full" : ""}`} onClick={() => full && toggleFull()}>
+        <canvas ref={canvas} aria-label={`Pantalla de ${name} en directo`} />
+        {!live && !err && <div className="live-wait"><span className="spinner" /> Conectando con el PC…</div>}
+        {full && <span className="live-exit">Toca o pulsa Esc para salir</span>}
+      </div>
+    </div>
   );
 }
