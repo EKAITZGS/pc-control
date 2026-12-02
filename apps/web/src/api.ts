@@ -65,7 +65,7 @@ export const OP_LABEL: Record<string, string> = {
 };
 const ERRORS: Record<string, string> = {
   DEVICE_OFFLINE: "El ordenador no está conectado", TIMEOUT: "El ordenador no respondió a tiempo", RATE_LIMITED: "Demasiadas peticiones, espera un minuto",
-  DEVICE_LIMIT: "Has llegado al límite de ordenadores de tu plan", SLEEP_NOT_SUPPORTED: "Este equipo no admite suspensión",
+  DEVICE_LIMIT: "Has llegado al límite de ordenadores de tu cuenta", SLEEP_NOT_SUPPORTED: "Este equipo no admite suspensión",
   SCHEDULE_LIMIT: "Has llegado al máximo de 20 automatizaciones", SCHEDULE_IN_PAST: "Esa hora ya ha pasado, crea una nueva",
   INVALID_TIME: "Hora no válida", EXPIRED: "La orden caducó", DEVICE_UNLINKED: "El ordenador se desvinculó",
   NO_USER_SESSION: "No hay nadie con la sesión iniciada en Windows", APP_PROTECTED: "Esta aplicación está protegida y no se puede cerrar desde aquí",

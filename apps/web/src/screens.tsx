@@ -109,7 +109,7 @@ export function DeviceList({ data, go, title, limit = Infinity }: { data: Data; 
 export function Devices({ data, go }: { data: Data; go: (p: string) => void }) {
   return (
     <>
-      <Header title="Dispositivos" sub={data.plan ? `${data.devices.length} de ${data.plan.max_devices} en el plan` : undefined}
+      <Header title="Dispositivos" sub={`${data.devices.length} ${data.devices.length === 1 ? "ordenador" : "ordenadores"}`}
         right={!data.center && <button className="btn primary small" aria-label="Añadir ordenador" onClick={() => go("/add")}><Plus size={18} /><span className="only-desktop">Añadir ordenador</span></button>} />
       <DeviceList data={data} go={go} title="Mis ordenadores" />
     </>
@@ -723,10 +723,8 @@ export function Profile({ data, session, name }: { data: Data; session: Session;
       </div>
       {err && <p className="notice bad">{err}</p>}
       <details className="card kv-card fold">
-        <summary>Mi plan <span className="muted">· {data.plan?.plan === "premium" ? "Premium" : "Gratuito"} · {data.devices.length} de {data.plan?.max_devices ?? 3} ordenadores</span></summary>
+        <summary>Mi cuenta <span className="muted">· {data.center ? "Profesor" : data.myRequest?.status === "approved" ? "Centro educativo" : "Personal"} · {data.devices.length} {data.devices.length === 1 ? "ordenador" : "ordenadores"}</span></summary>
         <dl className="kv">
-          <dt>Plan</dt><dd>{data.plan?.plan === "premium" ? "Premium" : "Gratuito"}</dd>
-          <dt>Ordenadores</dt><dd>{data.devices.length} de {data.plan?.max_devices ?? 3}</dd>
           <dt>Tipo</dt><dd>{data.center ? "Profesor" : data.myRequest?.status === "approved" ? "Centro educativo" : "Personal"}</dd>
           <dt>Automatizaciones</dt><dd>{data.schedules.length} de 20</dd>
           <dt>Zona horaria</dt><dd>{Intl.DateTimeFormat().resolvedOptions().timeZone}</dd>
