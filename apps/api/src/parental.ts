@@ -71,6 +71,10 @@ export const GROUP_DEFAULTS = {
   study_from: null, study_to: null,
 };
 
+/** A PC that leaves its group (or whose group is deleted) drops every rule the group put on it; its time zone stays. */
+const { timezone: _keepTimezone, ...groupRules } = GROUP_DEFAULTS;
+export const RELEASED_SETTINGS = { ...groupRules, web_block: [], web_allow: [], locked_by: null };
+
 // ---------- local time ----------
 
 /** Local calendar day ("YYYY-MM-DD") and minute of the day in a time zone. */

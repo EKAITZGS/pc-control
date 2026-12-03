@@ -51,6 +51,15 @@ describe("groups", () => {
     expect(await (await f.call("/devices", { add: [ids[0], ids[1]] })).json()).toEqual({ applied: 2, failed: 0 });
     expect((await f.call("/devices", { add: ["x) or 1=1"] })).status).toBe(400);
   });
+  it("a PC taken out of the group, or left by a deleted group, loses the group's rules", async () => {
+    const f = fake();
+    expect(await (await f.call("/devices", { remove: [ids[0]] })).json()).toEqual({ applied: 1, failed: 0 });
+    expect(f.bodies.at(-1)).toMatchObject({ locked: false, locked_by: null, games_blocked: false, web_mode: null, web_block: [], study_from: null });
+    expect(f.bodies.at(-1)).not.toHaveProperty("timezone");
+    const d = fake();
+    expect((await d.call("", {}, "DELETE")).status).toBe(204);
+    expect(d.calls.filter((c) => c.startsWith("PATCH") && c.includes("/device_settings"))).toHaveLength(3); // 250 PCs, 100 per query
+  });
   it("a classroom code cancels the previous one, stores only its hash and limits the uses", async () => {
     const f = fake();
     const r = await f.call("/pairing-code", { uses: 30 });

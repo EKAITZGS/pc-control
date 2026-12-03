@@ -23,7 +23,9 @@ const LIMITS = [30, 60, 90, 120, 180, 240];
 /** Parental control for one PC, or the shared settings of a group. Every change asks for confirmation first. */
 export function Parental({ data, id, group }: { data: Data; id: string; group?: Group }) {
   const device = group ?? data.devices.find((d) => d.id === id);
-  const title = group ? `Ajustes: ${group.name}` : termsOf(data).control;
+  // Organization settings only for a group or a PC inside one; a PC taken out of its classroom is back to normal control.
+  const inOrg = orgOf(data) !== "personal" && (!!group || !!data.devices.find((d) => d.id === id)?.group_id);
+  const title = group ? `Ajustes: ${group.name}` : inOrg ? termsOf(data).control : "Control parental";
   const [s, setS] = useState<Settings | null>(null);
   const [usage, setUsage] = useState<UsageRow[]>([]);
   const [notes, setNotes] = useState<DeviceNote[]>([]);
@@ -79,7 +81,7 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
     : `Bloqueado por ${data.teachers.find((x) => x.member_id === by)?.name.split(" · ")[0] || `otro ${termsOf(data).member}`}`;
 
   // ---------- school / company ----------
-  const org = orgOf(data) === "personal" ? null : orgOf(data);
+  const org = inOrg ? orgOf(data) as Exclude<ReturnType<typeof orgOf>, "personal"> : null;
   const workName = org === "company" ? "Modo trabajo" : "Modo estudio";
   const studyOn = s.web_mode === "STUDY" || !!s.study_from;
   const pcHours = (

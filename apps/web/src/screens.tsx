@@ -427,7 +427,7 @@ function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: 
         {tab === "settings" && (
           <Panel title="Configuración">
             <div className="menu-list">
-              <button onClick={() => go(`/parental/${device.id}`)}><ShieldCheck size={20} />{t.control}<small className="muted">Bloqueo, juegos, webs y avisos</small></button>
+              <button onClick={() => go(`/parental/${device.id}`)}><ShieldCheck size={20} />{device.group_id ? t.control : "Control parental"}<small className="muted">Bloqueo, juegos, webs y avisos</small></button>
               <button onClick={() => go("/automations")}><CalendarClock size={20} />Automatizaciones<small className="muted">Apagados y reinicios programados</small></button>
               {admin && <>
                 <button onClick={() => setStep("rename")}><Pencil size={20} />Cambiar nombre</button>

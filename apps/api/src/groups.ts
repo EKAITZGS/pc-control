@@ -1,7 +1,7 @@
 import { newPairingCode, sha256Hex } from "./auth";
 import { COMMAND_TTL_MS, CONFIRM_REQUIRED, isUuid, type Operation } from "@pc-control/protocol";
 import { memberSees } from "./center";
-import { GROUP_DEFAULTS, lockPatch, parseSettingsPatch } from "./parental";
+import { GROUP_DEFAULTS, lockPatch, parseSettingsPatch, RELEASED_SETTINGS } from "./parental";
 import { db, type SupabaseEnv } from "./supabase";
 
 type Hub = (deviceId: string) => { fetch(url: string, init?: RequestInit): Promise<Response> };
@@ -56,8 +56,10 @@ export async function groupRoute(req: Request, env: SupabaseEnv, userId: string,
   // A teacher only touches the classrooms the center assigned to them (same rule as RLS: member_sees).
   if (!(await memberSees(env, me, userId, group.id))) return err(404, "NOT_FOUND");
 
-  if (!m[2] && req.method === "DELETE") { // the PCs keep the settings they have; they just leave the group
+  if (!m[2] && req.method === "DELETE") { // its PCs leave it and lose its rules (no classroom block left behind)
+    const ids = await members(env, userId, group.id);
     await rows(env, mine, { method: "DELETE" });
+    await applySettings(env, userId, hub, ids, RELEASED_SETTINGS);
     return new Response(null, { status: 204 });
   }
 
@@ -81,11 +83,14 @@ export async function groupRoute(req: Request, env: SupabaseEnv, userId: string,
     for (const part of chunks(add as string[], 100))
       joined.push(...(await rows<{ id: string }>(env, `devices?id=in.(${part})&user_id=eq.${userId}&revoked_at=is.null&select=id`,
         { method: "PATCH", body: JSON.stringify({ group_id: group.id }) })).map((d) => d.id));
+    const left: string[] = [];
     for (const part of chunks(remove as string[], 100))
-      await rows(env, `devices?id=in.(${part})&user_id=eq.${userId}&group_id=eq.${group.id}&select=id`,
-        { method: "PATCH", body: JSON.stringify({ group_id: null }) });
-    // A PC that joins takes all of the group's settings.
-    return Response.json(await applySettings(env, userId, hub, joined, group.settings));
+      left.push(...(await rows<{ id: string }>(env, `devices?id=in.(${part})&user_id=eq.${userId}&group_id=eq.${group.id}&select=id`,
+        { method: "PATCH", body: JSON.stringify({ group_id: null }) })).map((d) => d.id));
+    // A PC that joins takes all of the group's settings; one that leaves is set free of them.
+    const a = await applySettings(env, userId, hub, joined, group.settings);
+    const r = await applySettings(env, userId, hub, left, RELEASED_SETTINGS);
+    return Response.json({ applied: a.applied + r.applied, failed: a.failed + r.failed });
   }
 
   if (m[2] === "/pairing-code" && (req.method === "POST" || req.method === "DELETE")) {
