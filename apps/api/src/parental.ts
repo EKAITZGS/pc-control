@@ -90,10 +90,11 @@ export function inWindow(m: number, from: string, to: string) {
 /** What the PC must enforce right now. The whole PC locks only by hand or outside the PC hours; outside game
  *  hours or past the daily game limit only games are closed, so homework still works. */
 export function computePolicy(s: Settings, minute: number, gameMinutesToday: number): AgentPolicy {
-  const games_reason = s.games_blocked ? "MANUAL" : s.games_from && s.games_to && !inWindow(minute, s.games_from, s.games_to) ? "SCHEDULE"
+  const study = s.web_mode === "STUDY" || (!!s.study_from && !!s.study_to && inWindow(minute, s.study_from, s.study_to));
+  // Study mode closes games too, not only game websites (a classroom in study mode must not run Rocket League).
+  const games_reason = s.games_blocked ? "MANUAL" : study ? "STUDY" : s.games_from && s.games_to && !inWindow(minute, s.games_from, s.games_to) ? "SCHEDULE"
     : s.tracking && s.daily_game_limit && gameMinutesToday >= s.daily_game_limit ? "LIMIT" : null;
   const reason = s.locked ? "MANUAL" : s.allowed_from && s.allowed_to && !inWindow(minute, s.allowed_from, s.allowed_to) ? "SCHEDULE" : null;
-  const study = s.web_mode === "STUDY" || (!!s.study_from && !!s.study_to && inWindow(minute, s.study_from, s.study_to));
   return { lock: reason !== null, reason, block_games: games_reason !== null, games_reason,
     report: s.tracking || s.notify_night || !!(s.allowed_from || s.games_from || s.study_from),
     tracking: s.tracking, games_extra: s.games_extra, games_ignored: s.games_ignored,

@@ -93,6 +93,12 @@ describe("computePolicy", () => {
     expect(study.web_block).not.toContain("google.com");
     expect(computePolicy(base, 600, 0)).toMatchObject({ web_mode: null });
   });
+  it("study mode also closes games, by hand or during study hours", () => {
+    expect(computePolicy({ ...base, web_mode: "STUDY" }, 600, 0)).toMatchObject({ block_games: true, games_reason: "STUDY" });
+    const s = { ...base, study_from: "16:00", study_to: "19:00" };
+    expect(computePolicy(s, 17 * 60, 0)).toMatchObject({ block_games: true, games_reason: "STUDY" });
+    expect(computePolicy(s, 20 * 60, 0)).toMatchObject({ block_games: false, games_reason: null });
+  });
   it("study hours turn study mode on only inside the window", () => {
     const s = { ...base, study_from: "16:00", study_to: "19:00" };
     expect(computePolicy(s, 17 * 60, 0).web_block).toContain("roblox.com");

@@ -26,7 +26,7 @@ export const AGENT_EVENTS = ["UNLOCK_ATTEMPT", "GAME_BLOCKED", "BROWSER_BLOCKED"
 /** Server → agent: what the agent must enforce. Sent on connect and whenever it changes. */
 export type AgentPolicy = { lock: boolean; reason: "MANUAL" | "SCHEDULE" | null; tracking: boolean;
   /** Close games as soon as they are in the foreground (outside game hours or daily limit reached); the PC stays usable. */
-  block_games: boolean; games_reason: "MANUAL" | "SCHEDULE" | "LIMIT" | null;
+  block_games: boolean; games_reason: "MANUAL" | "STUDY" | "SCHEDULE" | "LIMIT" | null;
   games_extra: string[]; games_ignored: string[];
   /** Send ACTIVITY every minute: only when a rule needs the foreground app or a clock. Otherwise the PC stays quiet. */
   report: boolean;
