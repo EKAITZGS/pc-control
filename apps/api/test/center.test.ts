@@ -22,10 +22,10 @@ describe("center", () => {
   });
   it("teachers cannot pair, unlink, manage groups or invite", () => {
     for (const [m, p] of [["POST", "/api/pairing-codes"], ["POST", "/api/pair-requests/claim"], ["DELETE", `/api/devices/${U}`], ["POST", "/api/groups"], ["DELETE", `/api/groups/${U}`],
-      ["POST", `/api/groups/${U}/devices`], ["POST", `/api/groups/${U}/pairing-code`], ["POST", "/api/center/invite"]])
+      ["POST", `/api/groups/${U}/devices`], ["POST", `/api/groups/${U}/pairing-code`], ["POST", "/api/center/invite"], ["DELETE", "/api/notifications"], ["DELETE", `/api/devices/${U}/usage`]])
       expect(adminOnly(m, p), p).toBe(true);
     for (const [m, p] of [["POST", `/api/devices/${U}/commands`], ["PATCH", `/api/devices/${U}/settings`], ["POST", `/api/groups/${U}/commands`],
-      ["PATCH", `/api/groups/${U}/settings`], ["POST", "/api/schedules"], ["POST", "/api/center/join"], ["DELETE", `/api/center/members/${T}`]])
+      ["PATCH", `/api/groups/${U}/settings`], ["POST", "/api/schedules"], ["GET", `/api/devices/${U}/usage`], ["POST", "/api/center/join"], ["DELETE", `/api/center/members/${T}`]])
       expect(adminOnly(m, p), p).toBe(false);
   });
   it("only the administrator or the teacher themselves can remove a membership", async () => {

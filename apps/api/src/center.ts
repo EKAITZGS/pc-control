@@ -21,7 +21,8 @@ export function adminOnly(method: string, pathname: string): boolean {
   if (pathname === "/api/groups") return method === "POST";
   if (/^\/api\/groups\/[^/]+$/.test(pathname)) return true; // delete
   if (/^\/api\/groups\/[^/]+\/(devices|pairing-code)$/.test(pathname)) return true;
-  return method === "DELETE" && /^\/api\/devices\/[^/]+$/.test(pathname); // unlink
+  // unlink a PC, or erase history (a PC's usage log, the account's alerts)
+  return method === "DELETE" && (pathname === "/api/notifications" || /^\/api\/devices\/[^/]+(\/usage)?$/.test(pathname));
 }
 
 /** Everything under /api/center. `me` is who is signed in; `account` is whose PCs they work on. */

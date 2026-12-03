@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { Bell } from "lucide-react";
-import { ago, type Note } from "./api";
+import { ago, api, errText, type Note } from "./api";
 import { lastSeenAlert, markAlertsSeen, type Data } from "./data";
 import { PushSetup } from "./Parental";
-import { Header } from "./ui";
+import { Header, Sheet } from "./ui";
 
 export function AlertList({ data, notes, go, newerThan = Infinity, limit = Infinity }: { data: Data; notes: Note[]; go: (p: string) => void; newerThan?: number; limit?: number }) {
   if (!notes.length) return <p className="muted center-text">{data.loaded ? "No hay alertas. Se activan en el control parental de cada ordenador o en los ajustes del aula." : "Cargando…"}</p>;
@@ -32,16 +32,36 @@ export function AlertList({ data, notes, go, newerThan = Infinity, limit = Infin
   );
 }
 
-/** Every alert of the account (the latest 200), filterable by classroom. */
+/** Notes (newest first) split by the phone's calendar day. "Hoy" is always first, even when empty. */
+export function byDay(notes: Note[], now = new Date()) {
+  const yesterday = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).toDateString();
+  const days = new Map<string, Note[]>([[now.toDateString(), []]]);
+  for (const n of notes) {
+    const k = new Date(n.created_at).toDateString();
+    if (!days.has(k)) days.set(k, []);
+    days.get(k)!.push(n);
+  }
+  return [...days].map(([k, list]) => ({ key: k, notes: list,
+    label: k === now.toDateString() ? "Hoy" : k === yesterday ? "Ayer" : new Date(k).toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short" }) }));
+}
+
+/** Every alert of the account (the latest 200), one collapsible block per day, filterable by classroom. */
 export function Alerts({ data, go }: { data: Data; go: (p: string) => void }) {
   const [room, setRoom] = useState("");
+  const [erase, setErase] = useState(false), [busy, setBusy] = useState(false), [err, setErr] = useState("");
   const [seen] = useState(lastSeenAlert); // what was already read when the screen opened
   useEffect(() => { if (data.notes.length) markAlertsSeen(data.notes[0].id); }, [data.notes]);
   const inRoom = new Set(data.devices.filter((d) => d.group_id === room).map((d) => d.id));
   const notes = room ? data.notes.filter((n) => n.device_id && inRoom.has(n.device_id)) : data.notes;
+  async function eraseAll() {
+    setBusy(true); setErr("");
+    try { await api("/api/notifications", { method: "DELETE" }); data.reload(); setErase(false); }
+    catch (e) { setErr(errText((e as Error).message)); }
+    setBusy(false);
+  }
   return (
     <>
-      <Header title="Alertas" sub="Las 200 más recientes" />
+      <Header title="Alertas" sub="Hoy y días anteriores" />
       <div className="card alerts-page push-card"><PushSetup /></div>
       {data.groups.length > 0 && (
         <div className="chips">
@@ -50,7 +70,22 @@ export function Alerts({ data, go }: { data: Data; go: (p: string) => void }) {
           ))}
         </div>
       )}
-      <div className="card alerts-page"><AlertList data={data} notes={notes} go={go} newerThan={seen} /></div>
+      {!notes.length && <div className="card alerts-page"><AlertList data={data} notes={notes} go={go} /></div>}
+      {notes.length > 0 && byDay(notes).map((d) => (
+        <details key={d.key} className="card fold" open={d.label === "Hoy"}>
+          <summary>{d.label} <span className="muted">· {d.notes.length} {d.notes.length === 1 ? "alerta" : "alertas"}</span></summary>
+          {d.notes.length ? <AlertList data={data} notes={d.notes} go={go} newerThan={seen} /> : <p className="muted center-text">Hoy no hay alertas.</p>}
+        </details>
+      ))}
+      {!data.center && data.notes.length > 0 && <button className="btn danger-outline spaced" onClick={() => { setErr(""); setErase(true); }}>Borrar todas las alertas</button>}
+      {erase && (
+        <Sheet title="¿Borrar todas las alertas?" onClose={() => setErase(false)}>
+          <p className="muted">Se borran las de todos los ordenadores y aulas, también para los profesores. No se pueden recuperar.</p>
+          {err && <p className="notice bad">{err}</p>}
+          <button className="btn danger-fill" disabled={busy} onClick={eraseAll}>{busy ? <span className="spinner" /> : "Borrar"}</button>
+          <button className="btn" onClick={() => setErase(false)}>Cancelar</button>
+        </Sheet>
+      )}
     </>
   );
 }

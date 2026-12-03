@@ -138,6 +138,12 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (userId !== me && adminOnly(req.method, pathname)) return err(403, "ADMIN_ONLY");
   if (pathname.startsWith("/api/center/")) return centerRoute(req, env, me, userId);
 
+  if (pathname === "/api/notifications" && req.method === "DELETE") {
+    const res = await db(env, `notifications?user_id=eq.${userId}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+    if (!res.ok) throw new Error(`alerts delete failed: ${res.status} ${await res.text()}`);
+    return new Response(null, { status: 204 });
+  }
+
   if (pathname === "/api/pair-requests/claim" && req.method === "POST")
     return claimPairRequest(env, userId, (await req.json().catch(() => null)) as { r?: unknown; group_id?: unknown } | null);
 
@@ -214,9 +220,9 @@ async function route(req: Request, env: Env): Promise<Response> {
     await hub(env, deviceId).fetch("https://hub/settings", { method: "POST", body: JSON.stringify(row) });
     return Response.json(row);
   }
-  if (m[2] === "/usage" && req.method === "GET") {
+  if (m[2] === "/usage" && (req.method === "GET" || req.method === "DELETE")) {
     if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
-    return hub(env, deviceId).fetch(`https://hub/usage?days=${Number(new URL(req.url).searchParams.get("days")) || 7}`);
+    return hub(env, deviceId).fetch(`https://hub/usage?days=${Number(new URL(req.url).searchParams.get("days")) || 7}`, { method: req.method });
   }
   if (m[2] === "/live" && req.method === "POST") {
     if (!(await ownsDevice(env, userId, deviceId))) return err(404, "NOT_FOUND");
