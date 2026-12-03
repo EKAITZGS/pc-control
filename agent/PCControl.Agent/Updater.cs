@@ -1,0 +1,62 @@
+using System.Diagnostics;
+using System.Security.Cryptography;
+using System.Text.Json.Nodes;
+
+namespace PCControl.Agent;
+
+/// <summary>Installs newer agents by itself: checks this project's latest GitHub release every few hours.
+/// Only from the fixed repository over HTTPS, only a higher version, and only when the file matches the SHA-256 GitHub publishes.
+/// The downloaded exe then runs the same "install" an administrator would run by hand (stop service, copy, start).</summary>
+static class Updater
+{
+    const string Repo = "EKAITZGS/pc-control", Asset = "PCControl.Agent.exe";
+
+    public static async Task LoopAsync(ILogger log, CancellationToken stop)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromMinutes(2), stop);
+            while (true)
+            {
+                try { await CheckAsync(log, stop); }
+                catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning("Update check failed: {Message}", ex.Message); }
+                await Task.Delay(TimeSpan.FromHours(3) + TimeSpan.FromMinutes(Random.Shared.Next(60)), stop); // spread a classroom's PCs
+            }
+        }
+        catch (OperationCanceledException) { }
+    }
+
+    static async Task CheckAsync(ILogger log, CancellationToken ct)
+    {
+        using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
+        http.DefaultRequestHeaders.UserAgent.ParseAdd("PCControl-Agent");
+        var rel = JsonNode.Parse(await http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest", ct))!;
+        var current = Version.Parse(Machine.AgentVersion);
+        if (!Version.TryParse(((string?)rel["tag_name"] ?? "").TrimStart('v'), out var latest) || latest <= current) return;
+
+        var asset = rel["assets"]?.AsArray().FirstOrDefault(a => (string?)a?["name"] == Asset);
+        var url = (string?)asset?["browser_download_url"];
+        var digest = (string?)asset?["digest"];
+        if (url is null || !url.StartsWith($"https://github.com/{Repo}/releases/download/") || digest is null || !digest.StartsWith("sha256:")) return;
+        var bytes = await http.GetByteArrayAsync(url, ct);
+        if (!Convert.ToHexString(SHA256.HashData(bytes)).Equals(digest[7..], StringComparison.OrdinalIgnoreCase))
+        {
+            log.LogWarning("Update {Version} discarded: file does not match its published SHA-256", latest);
+            return;
+        }
+
+        var dir = Path.Combine(Identity.Dir, "update"); // inherits the SYSTEM/Administrators-only permissions: a student can't swap the file
+        Directory.CreateDirectory(dir);
+        var exe = Path.Combine(dir, Asset);
+        await File.WriteAllBytesAsync(exe, bytes, ct);
+        // A release tagged higher than the exe inside it would reinstall every few hours: check the file itself.
+        if (!Version.TryParse(FileVersionInfo.GetVersionInfo(exe).FileVersion, out var fileVersion) || new Version(fileVersion.Major, fileVersion.Minor, fileVersion.Build) <= current)
+        {
+            log.LogWarning("Update {Version} discarded: the exe inside is version {File}", latest, fileVersion);
+            return;
+        }
+        log.LogInformation("Updating {Current} -> {Version}", current, latest);
+        // Separate process: it stops this service, replaces the exe in Program Files and starts the service again.
+        Process.Start(new ProcessStartInfo(exe, "install") { UseShellExecute = false, CreateNoWindow = true });
+    }
+}

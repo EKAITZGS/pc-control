@@ -233,7 +233,7 @@ public static class Parental
     // Never games, even full screen: launchers, browsers, players, office and tools (blocking games closes the game, so a
     // false positive here would close the browser or a video).
     static readonly string[] NotGames = ["steam.exe", "steamwebhelper.exe", "epicgameslauncher.exe", "eadesktop.exe", "ubisoftconnect.exe",
-        "riotclientservices.exe", "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "brave.exe", "vivaldi.exe", "vlc.exe",
+        "riotclientservices.exe", "epicwebhelper.exe", "steamservice.exe", "steamerrorreporter.exe","chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "brave.exe", "vivaldi.exe", "vlc.exe",
         "mpc-hc64.exe", "wmplayer.exe", "powerpnt.exe", "obs64.exe", "discord.exe", "spotify.exe", "applicationframehost.exe", "explorer.exe"];
 
     /// <summary>Two signals: installed in a game store folder, or a full-screen 3D app that is not a browser/player.
@@ -243,8 +243,21 @@ public static class Parental
         var p = (path ?? "").ToLowerInvariant();
         if (NotGames.Contains(Path.GetFileName(p))) return false;
         if (GameFolders.Any(p.Contains)) return true;
-        if (p.Length > 0 && LibraryFolders().Any(d => p.StartsWith(d))) return true;
+        if (p.Length > 0 && (HasGameFiles(p) || LibraryFolders().Any(d => p.StartsWith(d)))) return true;
         return SHQueryUserNotificationState(out var state) == 0 && state == 3; // QUNS_RUNNING_D3D_FULL_SCREEN
+    }
+
+    // Files only games ship (Epic install marker, anti-cheat, Unity, Steam/Epic SDKs): catches a game on any drive and in any folder.
+    static readonly string[] GameMarkers = [".egstore", "easyanticheat", "battleye", "unityplayer.dll", "gameassembly.dll",
+        "steam_api64.dll", "steam_api.dll", "steam_appid.txt", "eossdk-win64-shipping.dll"];
+
+    /// <summary>A game marker next to the exe or up to four folders above it (Unreal games keep the exe in Binaries\Win64).</summary>
+    public static bool HasGameFiles(string exePath)
+    {
+        var dir = Path.GetDirectoryName(exePath);
+        for (int i = 0; i < 5 && dir is not null && Path.GetDirectoryName(dir) is not null; i++, dir = Path.GetDirectoryName(dir))
+            if (GameMarkers.Any(m => Path.Exists(Path.Combine(dir, m)))) return true;
+        return false;
     }
 
     /// <summary>Where Epic and Steam really install games (they can be on another drive), lower case with a trailing \.</summary>

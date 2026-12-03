@@ -67,6 +67,7 @@ function sections(r: Role, t: Terms): { title: string; items: Item[] }[] {
 
 /** Phone tab bar: five places at most, chosen by role. The rest is one tap away from Inicio. */
 function mobileKeys(r: Role) {
+  if (r.center && r.owner) return ["", "groups", "devices", "admin", "profile"]; // owner in test mode keeps Administration
   if (r.center) return ["", "groups", "devices", "alerts", "profile"];
   if (r.owner) return ["", "devices", "alerts", "admin", "profile"];
   return ["", "devices", "remote", "alerts", "profile"];
