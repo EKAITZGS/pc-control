@@ -168,7 +168,9 @@ public static class Parental
         GetWindowThreadProcessId(hwnd, out var pid);
         using var proc = Process.GetProcessById((int)pid);
         string? path = null, description = null;
-        try { path = proc.MainModule?.FileName; description = proc.MainModule?.FileVersionInfo.FileDescription; } catch { /* elevated */ }
+        // Games behind anti-cheat (Fortnite, Rocket League…) refuse MainModule; the limited query still gives the exe path.
+        path = ImagePath((int)pid);
+        try { description = FileVersionInfo.GetVersionInfo(path ?? proc.MainModule!.FileName).FileDescription; } catch { /* unreadable */ }
         var exe = Path.GetFileName(path ?? proc.ProcessName + ".exe");
         if (exe.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase) || exe.Equals("LockApp.exe", StringComparison.OrdinalIgnoreCase)) return "{}";
         var name = string.IsNullOrWhiteSpace(description) ? proc.ProcessName : description.Trim();
@@ -241,8 +243,50 @@ public static class Parental
         var p = (path ?? "").ToLowerInvariant();
         if (NotGames.Contains(Path.GetFileName(p))) return false;
         if (GameFolders.Any(p.Contains)) return true;
+        if (p.Length > 0 && LibraryFolders().Any(d => p.StartsWith(d))) return true;
         return SHQueryUserNotificationState(out var state) == 0 && state == 3; // QUNS_RUNNING_D3D_FULL_SCREEN
     }
+
+    /// <summary>Where Epic and Steam really install games (they can be on another drive), lower case with a trailing \.</summary>
+    static List<string> LibraryFolders()
+    {
+        var dirs = new List<string>();
+        try // Epic: one JSON manifest per installed game
+        {
+            var manifests = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"Epic\EpicGamesLauncher\Data\Manifests");
+            foreach (var f in Directory.EnumerateFiles(manifests, "*.item").Take(500))
+                try { if (JsonNode.Parse(File.ReadAllText(f))?["InstallLocation"] is JsonValue v && (string?)v is { Length: > 3 } loc) dirs.Add(loc); } catch { /* broken manifest */ }
+        }
+        catch { /* Epic not installed */ }
+        try // Steam: every library listed in libraryfolders.vdf
+        {
+            using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam");
+            if (k?.GetValue("SteamPath") is string steam)
+            {
+                var vdf = Path.Combine(steam, "steamapps", "libraryfolders.vdf");
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(vdf), "\"path\"\\s+\"([^\"]+)\""))
+                    dirs.Add(Path.Combine(m.Groups[1].Value.Replace(@"\\", @"\"), "steamapps", "common"));
+            }
+        }
+        catch { /* Steam not installed */ }
+        return [.. dirs.Select(d => d.TrimEnd('\\', '/').ToLowerInvariant() + @"\").Where(d => d.Length > 4)];
+    }
+
+    /// <summary>Full exe path with PROCESS_QUERY_LIMITED_INFORMATION, which also works for protected (anti-cheat) processes.</summary>
+    static string? ImagePath(int pid)
+    {
+        var h = OpenProcess(0x1000, false, pid);
+        if (h == IntPtr.Zero) return null;
+        try
+        {
+            var sb = new System.Text.StringBuilder(1024); var len = sb.Capacity;
+            return QueryFullProcessImageName(h, 0, sb, ref len) ? sb.ToString() : null;
+        }
+        finally { CloseHandle(h); }
+    }
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, System.Text.StringBuilder name, ref int size);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
 
     [DllImport("user32.dll")] static extern bool LockWorkStation();
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();

@@ -100,7 +100,9 @@ export function computePolicy(s: Settings, minute: number, gameMinutesToday: num
     tracking: s.tracking, games_extra: s.games_extra, games_ignored: s.games_ignored,
     // Study mode (by hand or during study hours) = the parent's list plus well-known game and entertainment sites;
     // everything else stays open.
-    web_mode: study || s.web_mode ? "BLOCK" : null, web_block: study ? [...new Set([...(s.web_block ?? []), ...STUDY_BLOCK])] : s.web_block ?? [],
+    // Allowed sites are exceptions the administrator added: they stay open even if a list or study/work mode blocks them.
+    web_mode: study || s.web_mode ? "BLOCK" : null,
+    web_block: (study ? [...new Set([...(s.web_block ?? []), ...STUDY_BLOCK])] : s.web_block ?? []).filter((d) => !(s.web_allow ?? []).includes(d)),
     web_allow: [] };
 }
 

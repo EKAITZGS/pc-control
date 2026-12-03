@@ -93,6 +93,11 @@ describe("computePolicy", () => {
     expect(study.web_block).not.toContain("google.com");
     expect(computePolicy(base, 600, 0)).toMatchObject({ web_mode: null });
   });
+  it("allowed sites are exceptions: open even in study/work mode", () => {
+    const p = computePolicy({ ...base, web_mode: "STUDY", web_allow: ["youtube.com"] }, 600, 0);
+    expect(p.web_block).not.toContain("youtube.com");
+    expect(p.web_block).toContain("twitch.tv");
+  });
   it("study mode also closes games, by hand or during study hours", () => {
     expect(computePolicy({ ...base, web_mode: "STUDY" }, 600, 0)).toMatchObject({ block_games: true, games_reason: "STUDY" });
     const s = { ...base, study_from: "16:00", study_to: "19:00" };
