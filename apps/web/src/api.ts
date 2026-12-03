@@ -7,7 +7,7 @@ const SUPABASE_PUBLISHABLE_KEY = "sb_publishable_7QyrKhHy0vlplyG_2MSyBw_Mc6aarxJ
 export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 // Public half of the Web Push (VAPID) key pair; the private half is a Worker secret.
 export const VAPID_PUBLIC_KEY = "BKzY5s6RKmAMcqY3y5w3SBjdzPX5qJHK-0OWiai41NcmxsJxoQ4RVSnlRWVqBb8Xt8RJVteyW7QTCh0BWPnykgA";
-export const AGENT_DOWNLOAD = "https://github.com/EKAITZGS/pc-control/releases/latest";
+export const AGENT_DOWNLOAD = "https://github.com/EKAITZGS/pc-control/releases/latest/download/PCControl.Agent.exe"; // the file itself, not the release page
 /** Ubuntu, Zorin, Mint…: one line in a terminal (agent/install-linux.sh, a release asset). */
 export const LINUX_INSTALL = "curl -fsSL https://github.com/EKAITZGS/pc-control/releases/latest/download/install-linux.sh | sudo sh";
 
