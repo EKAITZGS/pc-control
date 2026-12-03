@@ -148,7 +148,8 @@ export function GroupDetail({ data, id, go }: { data: Data; id: string; go: (p: 
       <h2 className="section-title">Ordenadores</h2>
       {orders.length > 0 && <p className="muted small" role="status">Última orden: {done} de {orders.length} hechas.</p>}
       {!data.center && <button className="btn spaced" disabled={busy} onClick={() => setPicked(new Set(pcs.map((d) => d.id)))}><Users size={18} /> Elegir ordenadores</button>}
-      <ul className="card apps-list pc-grid">
+      {!pcs.length && <p className="muted small">Todavía no hay ordenadores en este {termsOf(data).group}.{!data.center && " Pulsa «Elegir ordenadores» o vincula uno con el código."}</p>}
+      {pcs.length > 0 && <ul className="card apps-list pc-grid">
         {pcs.map((d) => {
           const o = orders.find((x) => x.device_id === d.id);
           return (
@@ -159,7 +160,7 @@ export function GroupDetail({ data, id, go }: { data: Data; id: string; go: (p: 
             </li>
           );
         })}
-      </ul>
+      </ul>}
       </section>
       </div>
 
