@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { ChevronRight, KeyRound, Lock, LockOpen, Moon, Power, RotateCw, SlidersHorizontal, Trash2, Users } from "lucide-react";
 import { AGENT_DOWNLOAD, api, errText, OP_LABEL, supabase } from "./api";
-import type { Data } from "./data";
+import { orgOf, termsOf, type Data } from "./data";
 import { Qr } from "./Qr";
 import { Dot, Header, Sheet } from "./ui";
 
@@ -18,11 +18,11 @@ export function Groups({ data, go }: { data: Data; go: (p: string) => void }) {
   }
   return (
     <>
-      <Header title="Aulas y grupos" sub="Órdenes y ajustes para muchos ordenadores a la vez" />
+      <Header title={termsOf(data).groups} sub="Órdenes y ajustes para muchos ordenadores a la vez" />
       {!data.center && <details className="card fold" open={data.loaded && !data.groups.length}>
         <summary>Nuevo grupo</summary>
         <form className="sheet-form" onSubmit={create}>
-          <input aria-label="Nombre del grupo" value={name} maxLength={64} required placeholder="p. ej. Aula 12" onChange={(e) => setName(e.target.value)} />
+          <input aria-label="Nombre del grupo" value={name} maxLength={64} required placeholder={orgOf(data) === "company" ? "p. ej. Inteligencia artificial" : "p. ej. Aula 12"} onChange={(e) => setName(e.target.value)} />
           <button className="btn primary" disabled={busy || !name.trim()}>Crear grupo</button>
           {err && <p className="notice bad">{err}</p>}
         </form>
@@ -113,7 +113,7 @@ export function GroupDetail({ data, id, go }: { data: Data; id: string; go: (p: 
   }
 
   const all: [Action, string, typeof Power][] = [["SHUTDOWN", "Apagar", Power], ["RESTART", "Reiniciar", RotateCw], ["SLEEP", "Suspender", Moon], ["LOCK", "Bloquear", Lock], ["UNLOCK", "Desbloquear", LockOpen], ["DELETE", "Eliminar grupo", Trash2]];
-  const buttons = data.center ? all.filter(([a]) => a !== "DELETE") : all;
+  const buttons = all.filter(([a]) => a !== "DELETE"); // deleting the classroom is set apart below, admin only
   const done = orders.filter((o) => o.status === "COMPLETED").length;
 
   return (
@@ -135,19 +135,21 @@ export function GroupDetail({ data, id, go }: { data: Data; id: string; go: (p: 
       </button>
       {!data.center && <button className="card apps-entry" onClick={() => setPairing(true)}>
         <KeyRound size={24} className="accent" />
-        <span className="grow"><strong>Código del aula</strong><small className="muted">Un solo código para vincular varios ordenadores nuevos</small></span>
+        <span className="grow"><strong>Código de vinculación</strong><small className="muted">Un solo código para vincular varios ordenadores nuevos</small></span>
         <ChevronRight size={20} className="muted" />
       </button>}
       {pairing && <ClassCode groupId={id} name={group.name} joined={pcs.length} reload={data.reload} onClose={() => setPairing(false)} />}
       {msg && <p className="notice ok" role="status">{msg}</p>}
       {err && <p className="notice bad">{err}</p>}
+      {!data.center && <button className="btn danger-outline" disabled={busy} onClick={() => setConfirm("DELETE")}><Trash2 size={18} /> Eliminar {termsOf(data).group}</button>}
       </div>
 
       <section className="group-pcs">
       <h2 className="section-title">Ordenadores</h2>
       {orders.length > 0 && <p className="muted small" role="status">Última orden: {done} de {orders.length} hechas.</p>}
       {!data.center && <button className="btn spaced" disabled={busy} onClick={() => setPicked(new Set(pcs.map((d) => d.id)))}><Users size={18} /> Elegir ordenadores</button>}
-      <ul className="card apps-list pc-grid">
+      {!pcs.length && <p className="muted small">Todavía no hay ordenadores en este {termsOf(data).group}.{!data.center && " Pulsa «Elegir ordenadores» o vincula uno con el código."}</p>}
+      {pcs.length > 0 && <ul className="card apps-list pc-grid">
         {pcs.map((d) => {
           const o = orders.find((x) => x.device_id === d.id);
           return (
@@ -158,7 +160,7 @@ export function GroupDetail({ data, id, go }: { data: Data; id: string; go: (p: 
             </li>
           );
         })}
-      </ul>
+      </ul>}
       </section>
       </div>
 
@@ -211,7 +213,7 @@ function ClassCode({ groupId, name, joined, reload, onClose }: { groupId: string
   const cancel = () => run(async () => { await api(path, { method: "DELETE" }); setCode(null); setNote("Código anulado."); });
 
   return (
-    <Sheet title="Código del aula" onClose={onClose}>
+    <Sheet title="Código de vinculación" onClose={onClose}>
       <p className="muted small">{name} · en cada ordenador: <a className="link" href={AGENT_DOWNLOAD} target="_blank" rel="noreferrer">descarga el agente</a>, doble clic y escribe el código. Entran en el grupo con sus ajustes.</p>
       {code ? (
         <>

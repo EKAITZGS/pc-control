@@ -1,7 +1,7 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { Ban, Bell, BookOpen, Clock, Gamepad2, Globe, Lock, LockOpen, Moon, Power, PowerOff, ShieldCheck, X } from "lucide-react";
 import { ago, api, errText, supabase, VAPID_PUBLIC_KEY, type Group } from "./api";
-import type { Data } from "./data";
+import { orgOf, termsOf, type Data } from "./data";
 import { Header, Sheet, Toggle } from "./ui";
 
 type Settings = {
@@ -10,6 +10,7 @@ type Settings = {
   notify_night: boolean; night_from: string; night_to: string; notify_unlock_attempt: boolean; games_extra: string[]; games_ignored: string[];
   games_blocked: boolean; games_from: string | null; games_to: string | null; notify_power_on: boolean; notify_power_off: boolean;
   web_mode: "BLOCK" | "STUDY" | null; web_block: string[]; web_allow: string[]; study_from: string | null; study_to: string | null;
+  locked_by?: string | null;
 };
 type UsageRow = { day: string; exe: string; app: string; game: number; minutes: number };
 type DeviceNote = { id: number; title: string; body: string; created_at: string };
@@ -22,7 +23,9 @@ const LIMITS = [30, 60, 90, 120, 180, 240];
 /** Parental control for one PC, or the shared settings of a group. Every change asks for confirmation first. */
 export function Parental({ data, id, group }: { data: Data; id: string; group?: Group }) {
   const device = group ?? data.devices.find((d) => d.id === id);
-  const title = group ? "Ajustes del grupo" : "Control parental";
+  // Organization settings only for a group or a PC inside one; a PC taken out of its classroom is back to normal control.
+  const inOrg = orgOf(data) !== "personal" && (!!group || !!data.devices.find((d) => d.id === id)?.group_id);
+  const title = group ? `Ajustes: ${group.name}` : inOrg ? termsOf(data).control : "Control parental";
   const [s, setS] = useState<Settings | null>(null);
   const [usage, setUsage] = useState<UsageRow[]>([]);
   const [week, setWeek] = useState(false);
@@ -31,6 +34,8 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
   const [err, setErr] = useState(""), [busy, setBusy] = useState(false);
   const [win, setWin] = useState({ from: "08:00", to: "22:00" }), [night, setNight] = useState({ from: "23:00", to: "07:00" });
   const [gwin, setGwin] = useState({ from: "17:00", to: "20:00" }), [swin, setSwin] = useState({ from: "16:00", to: "19:00" });
+  const [me, setMe] = useState("");
+  useEffect(() => { supabase.auth.getSession().then(({ data: d }) => setMe(d.session?.user.id ?? "")); }, []);
 
   useEffect(() => {
     const load = (row: any) => {
@@ -76,6 +81,32 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
   const toggle = (key: keyof Settings, label: string, on: boolean) =>
     ask({ title: `${on ? "¿Activar" : "¿Desactivar"} «${label}»?`, text: on ? "Se aplicará en el PC en menos de un minuto." : "Dejará de aplicarse.", patch: { [key]: on } });
 
+  // ---------- lock owner (the server enforces it: only who locked, or the administrator, unlocks) ----------
+  const by = s.locked ? s.locked_by ?? null : null;
+  const canUnlock = !by || by === me || !data.center;
+  const byText = !by ? "" : by === me ? "Bloqueado por ti" : by === data.center?.owner_id ? `Bloqueado por el ${termsOf(data).admin}`
+    : `Bloqueado por ${data.teachers.find((x) => x.member_id === by)?.name.split(" · ")[0] || `otro ${termsOf(data).member}`}`;
+
+  // ---------- school / company ----------
+  const org = inOrg ? orgOf(data) as Exclude<ReturnType<typeof orgOf>, "personal"> : null;
+  const workName = org === "company" ? "Modo trabajo" : "Modo estudio";
+  const studyOn = s.web_mode === "STUDY" || !!s.study_from;
+  const pcHours = (
+    <>
+      <Row icon={<ShieldCheck size={22} />} title={org ? "Horario de uso" : "Horario del PC"} sub={s.allowed_from ? `Solo de ${t5(s.allowed_from)} a ${t5(s.allowed_to)}; fuera de ese horario se bloquea entero` : "Sin horario: se puede usar a cualquier hora"}>
+        <Toggle on={!!s.allowed_from} label="Horario de uso" onChange={(on) => ask(on
+          ? { title: `¿Usar solo de ${win.from} a ${win.to}?`, text: "Fuera de ese horario el ordenador entero se bloqueará solo (no solo los juegos).", patch: { allowed_from: win.from, allowed_to: win.to }, danger: true }
+          : { title: "¿Quitar el horario?", text: "Se podrá usar a cualquier hora.", patch: { allowed_from: null, allowed_to: null } })} />
+      </Row>
+      <div className="time-pair">
+        <label>Desde<input type="time" value={win.from} onChange={(e) => setWin({ ...win, from: e.target.value })} /></label>
+        <label>Hasta<input type="time" value={win.to} onChange={(e) => setWin({ ...win, to: e.target.value })} /></label>
+        {s.allowed_from && (win.from !== t5(s.allowed_from) || win.to !== t5(s.allowed_to)) &&
+          <button className="btn small primary" onClick={() => ask({ title: `¿Cambiar el horario a ${win.from}–${win.to}?`, text: "Fuera de ese horario se bloqueará solo.", patch: { allowed_from: win.from, allowed_to: win.to } })}>Guardar</button>}
+      </div>
+    </>
+  );
+
   // ---------- usage ----------
   const today = new Intl.DateTimeFormat("en-CA", { timeZone: s.timezone }).format(new Date()); // the day as the PC logs it
   const todayRows = usage.filter((u) => u.day === today);
@@ -101,17 +132,64 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
       <div className={`card parental-lock ${s.locked ? "locked" : ""}`}>
         {s.locked ? <Lock size={28} /> : <LockOpen size={28} />}
         <div className="grow">
-          <strong>{s.locked ? "Bloqueado" : "Desbloqueado"}</strong>
-          <small className="muted">{s.locked ? "Aunque sepa la contraseña, se vuelve a bloquear al momento. Solo tú puedes desbloquearlo."
-            : "Bloquéalo cuando quieras; se desbloquea solo desde aquí."}</small>
+          <strong>{s.locked ? byText || "Bloqueado" : "Desbloqueado"}</strong>
+          <small className="muted">{!s.locked ? "Bloquéalo cuando quieras; se desbloquea solo desde aquí."
+            : canUnlock ? "Aunque sepa la contraseña, se vuelve a bloquear al momento. Solo quien lo bloqueó o el administrador pueden desbloquearlo."
+            : "Solo quien lo bloqueó o el administrador pueden desbloquearlo."}</small>
         </div>
-        <button className={`btn small ${s.locked ? "" : "danger-fill"}`} disabled={busy} onClick={() => ask(s.locked
+        <button className={`btn small ${s.locked ? "" : "danger-fill"}`} disabled={busy || (s.locked && !canUnlock)} onClick={() => ask(s.locked
           ? { title: `¿Desbloquear ${device.name}?`, text: "Se podrá volver a usar con normalidad (si no está fuera de horario o sin tiempo de juego).", patch: { locked: false }, ok: "Desbloquear" }
           : { title: `¿Bloquear ${device.name}?`, text: "La sesión de Windows se bloqueará ahora y no se podrá usar hasta que lo desbloquees desde aquí. No se cierra nada ni se pierde nada.", patch: { locked: true }, danger: true, ok: "Bloquear" })}>
           {s.locked ? "Desbloquear" : "Bloquear"}
         </button>
       </div>
 
+      {org ? (<>
+        {/* Schools and companies: one all-day mode, games, lists and a few notices. No family-style hours or limits. */}
+        <h2 className="section-title">Control</h2>
+        <div className="card settings-list">
+          <Row icon={<BookOpen size={22} />} title={workName} sub={studyOn ? `Activo todo el día: juegos, redes sociales, vídeo y streaming bloqueados${s.web_allow.length ? " (salvo las webs permitidas)" : ""}` : `Bloquea juegos y entretenimiento; lo de ${org === "company" ? "trabajo" : "clase"} se usa con normalidad`}>
+            <Toggle on={studyOn} label={workName} onChange={(on) => ask(on
+              ? { title: `¿Activar el ${workName.toLowerCase()}?`, text: "Se cierran los juegos (Epic, Steam…) y se bloquean webs de juegos, redes sociales, vídeo y streaming. Sigue activo todo el día hasta que lo quites. Las webs permitidas se pueden abrir siempre.", patch: { web_mode: "STUDY", study_from: null, study_to: null }, danger: true, ok: "Activar" }
+              : { title: `¿Quitar el ${workName.toLowerCase()}?`, text: "Se podrán abrir juegos y cualquier web otra vez.", patch: { web_mode: null, study_from: null, study_to: null } })} />
+          </Row>
+          <Row icon={<Ban size={22} />} title="Bloquear juegos" sub={s.games_blocked ? "Se cierran los juegos y no abren las webs de juegos" : "Juegos instalados y webs de juegos (Poki, Roblox…)"}>
+            <Toggle on={s.games_blocked} label="Bloquear juegos" onChange={(on) => ask(on
+              ? { title: "¿Bloquear los juegos?", text: "Si alguien abre un juego, se cerrará solo y te llegará un aviso. Las webs de juegos (Poki, Roblox, CrazyGames…) tampoco se abrirán.", patch: { games_blocked: true }, danger: true, ok: "Bloquear juegos" }
+              : { title: "¿Permitir los juegos?", text: "Se podrán abrir juegos otra vez.", patch: { games_blocked: false } })} />
+          </Row>
+          {!studyOn && <Row icon={<Globe size={22} />} title="Bloquear webs de la lista" sub={s.web_mode === "BLOCK" ? "Las webs de la lista no se abren" : "Solo las webs que pongas abajo"}>
+            <Toggle on={s.web_mode === "BLOCK"} label="Bloquear webs" onChange={(on) => ask(on
+              ? { title: "¿Bloquear las webs de la lista?", text: `${s.web_block.join(", ") || "(lista vacía)"}. Cualquier navegador que no sea Chrome, Edge, Brave o Firefox se cerrará.`, patch: { web_mode: "BLOCK" }, danger: true, ok: "Bloquear webs" }
+              : { title: "¿Desbloquear las webs?", text: "Se podrán abrir otra vez.", patch: { web_mode: null } })} />
+          </Row>}
+          <p className="site-label">Webs bloqueadas <span className="muted">· además de las del {workName.toLowerCase()}</span></p>
+          <SiteList sites={s.web_block} busy={busy} placeholder="p. ej. twitch.tv" onChange={(list, what) => ask({ title: what, text: "Lista de webs bloqueadas.", patch: { web_block: list } })} />
+          <p className="site-label">Webs permitidas <span className="muted">· se abren siempre, aunque el {workName.toLowerCase()} las bloquee</span></p>
+          <SiteList sites={s.web_allow} busy={busy} placeholder="p. ej. youtube.com" onChange={(list, what) => ask({ title: what, text: "Excepción: esta web se podrá abrir aunque esté bloqueada.", patch: { web_allow: list } })} />
+        </div>
+
+        <h2 className="section-title">Horario</h2>
+        <div className="card settings-list">{pcHours}</div>
+
+        <h2 className="section-title">Avisos al móvil</h2>
+        <div className="card settings-list">
+          <Row icon={<Power size={22} />} title="Se enciende un ordenador" sub="Cada vez que se encienda.">
+            <Toggle on={s.notify_power_on} label="Aviso al encender" onChange={(on) => toggle("notify_power_on", "Aviso al encender", on)} /></Row>
+          <Row icon={<PowerOff size={22} />} title="Se apaga un ordenador" sub="Si se apaga o se queda sin conexión más de 3 minutos.">
+            <Toggle on={s.notify_power_off} label="Aviso al apagar" onChange={(on) => toggle("notify_power_off", "Aviso al apagar", on)} /></Row>
+          <Row icon={<Lock size={22} />} title="Intentos de desbloqueo" sub="Si alguien entra con la contraseña mientras está bloqueado.">
+            <Toggle on={s.notify_unlock_attempt} label="Aviso de intento de desbloqueo" onChange={(on) => toggle("notify_unlock_attempt", "Aviso de intento de desbloqueo", on)} /></Row>
+          <PushSetup />
+        </div>
+
+        <button className="btn danger-outline" disabled={busy} onClick={() => ask({ title: "¿Quitar todos los bloqueos?", danger: true, ok: "Quitar todo",
+          text: "Se desbloquea, se quitan el modo, los juegos bloqueados, las webs bloqueadas y el horario.",
+          patch: { locked: false, games_blocked: false, web_mode: null, study_from: null, study_to: null, allowed_from: null, allowed_to: null } })}>
+          Quitar todos los bloqueos
+        </button>
+        <p className="muted small center-text">Para que no se pueda saltar, las cuentas de Windows de los usuarios deben ser <b>estándar</b> (sin permisos de administrador).</p>
+      </>) : (<>
       {/* Today */}
       {(!group || !s.tracking) && <h2 className="section-title">{group ? "Registro" : "Hoy"}</h2>}
       {!s.tracking ? <div className="card settings-list"><Row icon={<Gamepad2 size={22} />} title="Registrar apps y juegos" sub="Actívalo para ver el tiempo de uso, poner límites y recibir avisos de juego.">
@@ -146,9 +224,9 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
       {/* Rules */}
       <h2 className="section-title">Juegos</h2>
       <div className="card settings-list">
-        <Row icon={<Ban size={22} />} title="Bloquear juegos" sub={s.games_blocked ? "Puede usar el PC, pero cualquier juego se cierra al abrirlo" : "Los juegos se pueden abrir"}>
+        <Row icon={<Ban size={22} />} title="Bloquear juegos" sub={s.games_blocked ? "Puede usar el PC, pero los juegos y las webs de juegos se cierran" : "Los juegos se pueden abrir"}>
           <Toggle on={s.games_blocked} label="Bloquear juegos" onChange={(on) => ask(on
-            ? { title: "¿Bloquear los juegos?", text: "Podrá usar el PC para todo lo demás. Si abre un juego, se cerrará solo y te llegará un aviso.", patch: { games_blocked: true }, danger: true, ok: "Bloquear juegos" }
+            ? { title: "¿Bloquear los juegos?", text: "Podrá usar el PC para todo lo demás. Si abre un juego, se cerrará solo y te llegará un aviso. Las webs de juegos (Poki, Roblox, CrazyGames…) tampoco se abrirán.", patch: { games_blocked: true }, danger: true, ok: "Bloquear juegos" }
             : { title: "¿Permitir los juegos?", text: "Se podrán abrir juegos otra vez (respetando el horario y el límite, si los hay).", patch: { games_blocked: false } })} />
         </Row>
         <Row icon={<Clock size={22} />} title="Horario de juegos" sub={s.games_from ? `Solo se puede jugar de ${t5(s.games_from)} a ${t5(s.games_to)}` : "Sin horario: puede jugar a cualquier hora"}>
@@ -175,17 +253,7 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
       <div className="card settings-list">
         {s.tracking && <Row icon={<Gamepad2 size={22} />} title="Registrar apps y juegos" sub="Qué programa se usa cada minuto (solo el nombre).">
           <Toggle on label="Registrar apps y juegos" onChange={() => toggle("tracking", "Registrar apps y juegos", false)} /></Row>}
-        <Row icon={<ShieldCheck size={22} />} title="Horario del PC" sub={s.allowed_from ? `Solo de ${t5(s.allowed_from)} a ${t5(s.allowed_to)}; fuera de ese horario se bloquea entero` : "Sin horario: se puede usar a cualquier hora"}>
-          <Toggle on={!!s.allowed_from} label="Horario del PC" onChange={(on) => ask(on
-            ? { title: `¿Usar el PC solo de ${win.from} a ${win.to}?`, text: "Fuera de ese horario el PC entero se bloqueará solo (no solo los juegos).", patch: { allowed_from: win.from, allowed_to: win.to }, danger: true }
-            : { title: "¿Quitar el horario?", text: "Se podrá usar a cualquier hora.", patch: { allowed_from: null, allowed_to: null } })} />
-        </Row>
-        <div className="time-pair">
-          <label>Desde<input type="time" value={win.from} onChange={(e) => setWin({ ...win, from: e.target.value })} /></label>
-          <label>Hasta<input type="time" value={win.to} onChange={(e) => setWin({ ...win, to: e.target.value })} /></label>
-          {s.allowed_from && (win.from !== t5(s.allowed_from) || win.to !== t5(s.allowed_to)) &&
-            <button className="btn small primary" onClick={() => ask({ title: `¿Cambiar el horario a ${win.from}–${win.to}?`, text: "Fuera de ese horario el PC se bloqueará solo.", patch: { allowed_from: win.from, allowed_to: win.to } })}>Guardar</button>}
-        </div>
+        {pcHours}
       </div>
 
       <h2 className="section-title">Internet</h2>
@@ -195,6 +263,7 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
             ? { title: "¿Bloquear las webs de la lista?", text: `${s.web_block.join(", ") || "(lista vacía)"}. Saldrá «bloqueado por el administrador» en Chrome, Edge, Brave y Firefox (en Firefox, al volver a abrirlo). Cualquier otro navegador, también los que se instalen después, se cerrará al abrirlo.`, patch: { web_mode: "BLOCK" }, danger: true, ok: "Bloquear webs" }
             : { title: "¿Desbloquear las webs?", text: "Se podrán abrir otra vez.", patch: { web_mode: null } })} />
         </Row>
+        <p className="site-label">Webs bloqueadas <span className="muted">· también en el modo estudio</span></p>
         <SiteList sites={s.web_block} busy={busy} placeholder="p. ej. twitch.tv" onChange={(list, what) => ask({ title: what, text: "Tu lista de webs bloqueadas (también se bloquea en el modo estudio).", patch: { web_block: list } })} />
         <Row icon={<BookOpen size={22} />} title="Modo estudio" sub={s.web_mode === "STUDY" ? "Bloqueados juegos, redes sociales, vídeos y streaming conocidos (y tu lista); lo demás se abre" : "Bloquea juegos y entretenimiento conocidos; lo demás se puede usar"}>
           <Toggle on={s.web_mode === "STUDY"} label="Modo estudio" onChange={(on) => ask(on
@@ -256,6 +325,7 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
         Desactivar todo
       </button>
       <p className="muted small center-text">Para que no se pueda saltar, la cuenta de Windows del niño debe ser <b>estándar</b> (sin permisos de administrador).</p>
+      </>)}
 
       {confirm && (
         <Sheet title={confirm.title} onClose={() => setConfirm(null)}>

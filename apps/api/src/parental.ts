@@ -49,6 +49,18 @@ export function parseSettingsPatch(raw: unknown): { patch: Record<string, unknow
   return { patch };
 }
 
+/**
+ * Whoever locks owns the lock: only they or the administrator (`account`) can unlock it. Locking again by someone else
+ * takes the lock over. Returns the patch to save (with `locked_by`) or LOCKED_BY_OTHER. Patches without `locked` pass as-is.
+ */
+export function lockPatch(patch: Record<string, unknown>, lockedBy: string | null | undefined, me: string, account: string):
+  { patch: Record<string, unknown> } | { error: "LOCKED_BY_OTHER" } {
+  if (!("locked" in patch)) return { patch };
+  if (patch.locked === true) return { patch: { ...patch, locked_by: me } };
+  if (lockedBy && lockedBy !== me && me !== account) return { error: "LOCKED_BY_OTHER" };
+  return { patch: { ...patch, locked_by: null } };
+}
+
 /** A new group starts from these (same values as the database defaults), so every PC in it ends up identical. */
 export const GROUP_DEFAULTS = {
   timezone: "Europe/Madrid", locked: false, tracking: false, notify_game_start: false, notify_game_minutes: null, daily_game_limit: null,
@@ -58,6 +70,10 @@ export const GROUP_DEFAULTS = {
   web_allow: ["google.com", "gstatic.com", "googleusercontent.com", "office.com", "microsoft365.com", "microsoftonline.com", "live.com", "sharepoint.com", "wikipedia.org"],
   study_from: null, study_to: null,
 };
+
+/** A PC that leaves its group (or whose group is deleted) drops every rule the group put on it; its time zone stays. */
+const { timezone: _keepTimezone, ...groupRules } = GROUP_DEFAULTS;
+export const RELEASED_SETTINGS = { ...groupRules, web_block: [], web_allow: [], locked_by: null };
 
 // ---------- local time ----------
 
@@ -78,18 +94,32 @@ export function inWindow(m: number, from: string, to: string) {
 /** What the PC must enforce right now. The whole PC locks only by hand or outside the PC hours; outside game
  *  hours or past the daily game limit only games are closed, so homework still works. */
 export function computePolicy(s: Settings, minute: number, gameMinutesToday: number): AgentPolicy {
-  const games_reason = s.games_blocked ? "MANUAL" : s.games_from && s.games_to && !inWindow(minute, s.games_from, s.games_to) ? "SCHEDULE"
+  const study = s.web_mode === "STUDY" || (!!s.study_from && !!s.study_to && inWindow(minute, s.study_from, s.study_to));
+  // Study mode closes games too, not only game websites (a classroom in study mode must not run Rocket League).
+  const games_reason = s.games_blocked ? "MANUAL" : study ? "STUDY" : s.games_from && s.games_to && !inWindow(minute, s.games_from, s.games_to) ? "SCHEDULE"
     : s.tracking && s.daily_game_limit && gameMinutesToday >= s.daily_game_limit ? "LIMIT" : null;
   const reason = s.locked ? "MANUAL" : s.allowed_from && s.allowed_to && !inWindow(minute, s.allowed_from, s.allowed_to) ? "SCHEDULE" : null;
-  const study = s.web_mode === "STUDY" || (!!s.study_from && !!s.study_to && inWindow(minute, s.study_from, s.study_to));
   return { lock: reason !== null, reason, block_games: games_reason !== null, games_reason,
     report: s.tracking || s.notify_night || !!(s.allowed_from || s.games_from || s.study_from),
     tracking: s.tracking, games_extra: s.games_extra, games_ignored: s.games_ignored,
     // Study mode (by hand or during study hours) = the parent's list plus well-known game and entertainment sites;
     // everything else stays open.
-    web_mode: study || s.web_mode ? "BLOCK" : null, web_block: study ? [...new Set([...(s.web_block ?? []), ...STUDY_BLOCK])] : s.web_block ?? [],
+    // Allowed sites are exceptions the administrator added: they stay open even if a list or study/work mode blocks them.
+    // Blocked games also means game websites (Poki, Roblox…): otherwise they just play in the browser.
+    web_mode: study || s.web_mode || games_reason ? "BLOCK" : null,
+    web_block: [...new Set([...(study || s.web_mode ? s.web_block ?? [] : []), ...(study ? STUDY_BLOCK : []), ...(games_reason ? GAME_SITES : [])])]
+      .filter((d) => !(s.web_allow ?? []).includes(d)),
     web_allow: [] };
 }
+
+/** Game websites and stores, blocked whenever games are (domains cover their subdomains). */
+export const GAME_SITES = [
+  "roblox.com", "minecraft.net", "fortnite.com", "epicgames.com", "steampowered.com", "steamcommunity.com", "ea.com", "xbox.com",
+  "playstation.com", "nintendo.com", "battle.net", "riotgames.com", "leagueoflegends.com", "playvalorant.com", "gog.com", "itch.io",
+  "poki.com", "poki.es", "friv.com", "miniclip.com", "crazygames.com", "y8.com", "coolmathgames.com", "kizi.com", "silvergames.com",
+  "kongregate.com", "armorgames.com", "newgrounds.com", "addictinggames.com", "agar.io", "slither.io", "krunker.io", "minijuegos.com",
+  "juegos.com", "juegosjuegos.com", "isladejuegos.com", "1001juegos.com", "juegosfriv2017.com", "gamedistribution.com", "now.gg",
+];
 
 /** Well-known game and entertainment sites blocked in study mode (domains cover their subdomains). */
 export const STUDY_BLOCK = [
@@ -98,12 +128,7 @@ export const STUDY_BLOCK = [
   "snapchat.com", "pinterest.com", "threads.net", "bsky.app", "discord.com", "discord.gg", "web.whatsapp.com", "web.telegram.org",
   "netflix.com", "disneyplus.com", "primevideo.com", "max.com", "hbomax.com", "crunchyroll.com", "pluto.tv", "dailymotion.com",
   "atresplayer.com", "mitele.es", "rtve.es", "9gag.com", "spotify.com", "soundcloud.com",
-  // games and game stores
-  "roblox.com", "minecraft.net", "fortnite.com", "epicgames.com", "steampowered.com", "steamcommunity.com", "ea.com", "xbox.com",
-  "playstation.com", "nintendo.com", "battle.net", "riotgames.com", "leagueoflegends.com", "playvalorant.com", "gog.com", "itch.io",
-  "poki.com", "poki.es", "friv.com", "miniclip.com", "crazygames.com", "y8.com", "coolmathgames.com", "kizi.com", "silvergames.com",
-  "kongregate.com", "armorgames.com", "newgrounds.com", "addictinggames.com", "agar.io", "slither.io", "krunker.io", "minijuegos.com",
-  "juegos.com", "juegosjuegos.com", "isladejuegos.com", "1001juegos.com", "juegosfriv2017.com", "gamedistribution.com", "now.gg",
+  ...GAME_SITES,
 ];
 
 // ---------- notifications ----------
@@ -137,8 +162,13 @@ export async function notify(env: PushEnv, userId: string, deviceId: string | nu
   if (!res.ok) return console.error("notification insert failed", res.status, await res.text());
   let to = [onlyUser ?? userId];
   if (!onlyUser) {
-    const m = await db(env, `center_members?owner_id=eq.${userId}&select=member_id`);
-    if (m.ok) to = to.concat(((await m.json()) as { member_id: string }[]).map((x) => x.member_id));
+    // Teachers only hear about PCs in their classrooms (same rule as RLS member_sees); center-wide alerts reach all.
+    const m = await db(env, `center_members?owner_id=eq.${userId}&select=member_id,all_groups,center_member_groups(group_id)`);
+    const d = deviceId ? await db(env, `devices?id=eq.${deviceId}&select=group_id`) : null;
+    const group = d?.ok ? ((await d.json()) as { group_id: string | null }[])[0]?.group_id ?? null : null;
+    if (m.ok) to = to.concat(((await m.json()) as { member_id: string; all_groups: boolean; center_member_groups: { group_id: string }[] }[])
+      .filter((x) => !deviceId || x.all_groups || (group !== null && x.center_member_groups.some((g) => g.group_id === group)))
+      .map((x) => x.member_id));
     else console.error("center members query failed", m.status);
   }
   // shortcut: one request per phone; past ~40 phones in a center the free Workers plan cuts them off, then batch with a queue.

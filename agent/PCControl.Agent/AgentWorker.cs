@@ -1,3 +1,4 @@
+using Microsoft.Extensions.Hosting.WindowsServices;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -30,6 +31,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
         _cfg = cfg;
         using var key = Identity.LoadKey();
         _ = Task.Run(() => LockLoopAsync(stop), stop); // enforced even while offline
+        if (WindowsServiceHelpers.IsWindowsService()) _ = Task.Run(() => Updater.LoopAsync(log, stop), stop); // not from a debug console
         // Live screen frames go out on whatever connection is open; dropped while offline (the server stops it anyway).
         _liveStream = new LiveStream(async frame =>
         {
@@ -231,7 +233,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
             {
                 // Every 3 s while games or websites are blocked: close a game / unfiltered browser in the foreground and tell the phone.
                 _liveStream?.Tick();
-                if (_tick % 3 == 2 && await Parental.RestartOldFirefoxAsync() is { } ff) log.LogWarning("{What}", ff); // rare; Warning so it reaches the Event Log
+                if (_tick % 3 == 2 && await Parental.RestartOldBrowsersAsync() is { } rb) log.LogWarning("{What}", rb); // rare; Warning so it reaches the Event Log
                 if (++_tick % 3 == 0 && await Parental.CloseBlockedAsync() is { } closed)
                 {
                     log.LogInformation("Closed {Kind}: {App}", closed.Kind, closed.App);

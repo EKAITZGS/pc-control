@@ -22,7 +22,7 @@ describe("center", () => {
   });
   it("teachers cannot pair, unlink, manage groups or invite", () => {
     for (const [m, p] of [["POST", "/api/pairing-codes"], ["POST", "/api/pair-requests/claim"], ["DELETE", `/api/devices/${U}`], ["POST", "/api/groups"], ["DELETE", `/api/groups/${U}`],
-      ["POST", `/api/groups/${U}/devices`], ["POST", `/api/groups/${U}/pairing-code`], ["POST", "/api/center/invite"], ["DELETE", "/api/notifications"], ["DELETE", `/api/devices/${U}/usage`]])
+      ["POST", `/api/groups/${U}/devices`], ["POST", `/api/groups/${U}/pairing-code`], ["POST", "/api/center/invite"], ["DELETE", "/api/notifications"], ["DELETE", "/api/activity"], ["DELETE", `/api/devices/${U}/usage`]])
       expect(adminOnly(m, p), p).toBe(true);
     for (const [m, p] of [["POST", `/api/devices/${U}/commands`], ["PATCH", `/api/devices/${U}/settings`], ["POST", `/api/groups/${U}/commands`],
       ["PATCH", `/api/groups/${U}/settings`], ["POST", "/api/schedules"], ["GET", `/api/devices/${U}/usage`], ["POST", "/api/center/join"], ["DELETE", `/api/center/members/${T}`]])
@@ -41,12 +41,28 @@ describe("center", () => {
     const call = (path: string, body?: object) => centerRoute(new Request(`https://x/api/center/${path}`, { method: "POST", body: body && JSON.stringify(body) }), env, U, U);
     fake(() => Response.json([]));
     expect((await call("invite")).status).toBe(403);
-    fake((u) => u.includes("app_admins") ? Response.json([{ user_id: U }]) : u.includes("center_invites") ? new Response(null, { status: 201 }) : Response.json([]));
+    fake((u) => u.includes("app_admins") ? Response.json([{ user_id: U }]) : Response.json([]));
+    expect((await call("invite")).status).toBe(403); // the platform owner approves centers but is not one
+    fake((u) => u.includes("center_requests") ? Response.json([{ user_id: U }]) : u.includes("center_invites") ? new Response(null, { status: 201 }) : Response.json([]));
     expect((await call("invite")).status).toBe(201);
     const calls = fake(() => new Response("NOT_OWNER", { status: 400 }));
-    expect((await call("request", { name: "Centro", pcs: 5000 })).status).toBe(400);
+    expect((await call("request", { name: "Centro", kind: "club" })).status).toBe(400); // only "center" or "company"
     expect(calls).toHaveLength(0);
     expect((await call(`requests/${T}`, { approve: true })).status).toBe(403);
+  });
+  it("test mode is for the platform owner only, and turning it off removes test members and invitations", async () => {
+    const call = (body: object, me = U) => centerRoute(new Request("https://x/api/center/test-mode", { method: "POST", body: JSON.stringify(body) }), env, me, me);
+    let calls = fake(() => Response.json([]));
+    expect((await call({ kind: "company" })).status).toBe(403); // not the owner
+    expect(calls.every((c) => c.startsWith("GET"))).toBe(true);
+    calls = fake((u) => u.includes("app_admins") ? Response.json([{ user_id: U }]) : new Response(null, { status: 204 }));
+    expect((await call({ kind: "club" })).status).toBe(400);
+    expect((await call({ kind: "company" })).status).toBe(204);
+    expect(calls.some((c) => c.includes("rpc/request_org"))).toBe(true);
+    calls = fake((u) => u.includes("app_admins") ? Response.json([{ user_id: U }]) : new Response(null, { status: 204 }));
+    expect((await call({ kind: null })).status).toBe(204);
+    expect(calls.some((c) => c.startsWith("DELETE") && c.includes(`center_members?owner_id=eq.${U}`))).toBe(true);
+    expect(calls.some((c) => c.startsWith("DELETE") && c.includes(`center_invites?owner_id=eq.${U}`))).toBe(true);
   });
   it("an alert is stored for the center and reaches the teachers' phones too", async () => {
     const calls = fake((u) => u.includes("center_members") ? Response.json([{ member_id: T }]) : u.includes("push_subscriptions") ? Response.json([]) : new Response(null, { status: 201 }));

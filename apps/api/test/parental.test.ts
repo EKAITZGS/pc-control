@@ -1,5 +1,21 @@
 import { describe, expect, it } from "vitest";
-import { computePolicy, inWindow, localParts, parseSettingsPatch, STUDY_BLOCK, type Settings } from "../src/parental";
+import { computePolicy, inWindow, localParts, lockPatch, parseSettingsPatch, STUDY_BLOCK, type Settings } from "../src/parental";
+
+describe("lockPatch", () => {
+  const BOSS = "boss", AI_LEAD = "ai-lead", SECRETARY = "secretary";
+  it("whoever locks owns the lock", () => {
+    expect(lockPatch({ locked: true }, null, AI_LEAD, BOSS)).toEqual({ patch: { locked: true, locked_by: AI_LEAD } });
+  });
+  it("only the one who locked, or the administrator, can unlock", () => {
+    expect(lockPatch({ locked: false }, AI_LEAD, SECRETARY, BOSS)).toEqual({ error: "LOCKED_BY_OTHER" });
+    expect(lockPatch({ locked: false }, AI_LEAD, AI_LEAD, BOSS)).toEqual({ patch: { locked: false, locked_by: null } });
+    expect(lockPatch({ locked: false }, AI_LEAD, BOSS, BOSS)).toEqual({ patch: { locked: false, locked_by: null } });
+  });
+  it("old locks without an owner and other settings are not affected", () => {
+    expect(lockPatch({ locked: false }, null, SECRETARY, BOSS)).toEqual({ patch: { locked: false, locked_by: null } });
+    expect(lockPatch({ games_blocked: true }, AI_LEAD, SECRETARY, BOSS)).toEqual({ patch: { games_blocked: true } });
+  });
+});
 
 const base: Settings = {
   device_id: "d", user_id: "u", timezone: "Europe/Madrid", locked: false, tracking: true, notify_game_start: false,
@@ -76,6 +92,28 @@ describe("computePolicy", () => {
     expect(new Set(study.web_block).size).toBe(study.web_block.length);
     expect(study.web_block).not.toContain("google.com");
     expect(computePolicy(base, 600, 0)).toMatchObject({ web_mode: null });
+  });
+  it("blocked games also block game websites, but not the parent's list nor other sites", () => {
+    for (const s of [{ games_blocked: true }, { games_from: "17:00", games_to: "20:00" }]) {
+      const p = computePolicy({ ...base, ...s, web_block: ["ejemplo.com"] }, 12 * 60, 0);
+      expect(p.web_mode).toBe("BLOCK");
+      expect(p.web_block).toEqual(expect.arrayContaining(["poki.com", "roblox.com", "crazygames.com"]));
+      expect(p.web_block).not.toContain("youtube.com");
+      expect(p.web_block).not.toContain("ejemplo.com");
+    }
+    expect(computePolicy({ ...base, games_from: "17:00", games_to: "20:00" }, 18 * 60, 0).web_mode).toBe(null); // game time: open
+    expect(computePolicy({ ...base, games_blocked: true, web_allow: ["minecraft.net"] }, 600, 0).web_block).not.toContain("minecraft.net");
+  });
+  it("allowed sites are exceptions: open even in study/work mode", () => {
+    const p = computePolicy({ ...base, web_mode: "STUDY", web_allow: ["youtube.com"] }, 600, 0);
+    expect(p.web_block).not.toContain("youtube.com");
+    expect(p.web_block).toContain("twitch.tv");
+  });
+  it("study mode also closes games, by hand or during study hours", () => {
+    expect(computePolicy({ ...base, web_mode: "STUDY" }, 600, 0)).toMatchObject({ block_games: true, games_reason: "STUDY" });
+    const s = { ...base, study_from: "16:00", study_to: "19:00" };
+    expect(computePolicy(s, 17 * 60, 0)).toMatchObject({ block_games: true, games_reason: "STUDY" });
+    expect(computePolicy(s, 20 * 60, 0)).toMatchObject({ block_games: false, games_reason: null });
   });
   it("study hours turn study mode on only inside the window", () => {
     const s = { ...base, study_from: "16:00", study_to: "19:00" };

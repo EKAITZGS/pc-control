@@ -40,36 +40,71 @@ public static class Parental
         if (prev.WebKey != next.WebKey)
         {
             WebFilter.Apply(next.WebMode, next.WebBlock ?? [], next.WebAllow ?? []);
-            webChangedAt = DateTime.Now; // Firefox only reads policies at start: restart the one already open
+            webChangedAt = DateTime.Now; // restart the browsers already open, so pages loaded before the change reload blocked
         }
     }
 
-    // Also on service start with a filter on: a Firefox opened before an agent update may predate the policies.
+    // Also on service start with a filter on: a browser opened before an agent update may predate the policies.
     static DateTime webChangedAt = current.WebMode is null ? DateTime.MinValue : DateTime.Now;
 
-    /// <summary>Closes a Firefox opened before the last website change (like its X; killed after 8 s if it asks about
-    /// tabs). It restores the session on reopen, now with the new policies. Firefox started later is left alone.</summary>
-    /// Returns what it did (for the log), or null when there was nothing to do.
-    public static async Task<string?> RestartOldFirefoxAsync()
+    /// <summary>The browsers that obey WebFilter's policies, by process name. Fixed list: the helper only ever reopens these.</summary>
+    public static readonly string[] RestartableBrowsers = ["chrome", "msedge", "brave", "firefox"];
+
+    /// <summary>Restarts every filtered browser opened before the last website change: closes it like its X (killed if it
+    /// ignores that), then reopens it in the user's session restoring its tabs, so a blocked site already open reloads blocked.
+    /// A browser started after the change is left alone. Returns what it did (for the log), or null when there was nothing.</summary>
+    public static async Task<string?> RestartOldBrowsersAsync()
     {
         if (webChangedAt == DateTime.MinValue) return null;
+        var changed = webChangedAt;
         var session = UserSession.ActiveSessionId;
-        var old = Process.GetProcessesByName("firefox").Where(p =>
-        {
-            try { return p.SessionId == session && p.StartTime < webChangedAt; } catch { return false; }
-        }).ToList();
-        if (old.Count == 0) { webChangedAt = DateTime.MinValue; return null; }
         var log = new List<string>();
-        foreach (var p in old)
-            using (p)
-                try
-                {
-                    var r = await Apps.CloseAsync(p.Id, force: false); // child processes have no window: they exit with the main one
-                    if ((string?)r["reason"] == "STILL_RUNNING") r = await Apps.CloseAsync(p.Id, force: true);
-                    if ((string?)r["reason"] != "NO_WINDOW") log.Add($"{p.Id}:{r.ToJsonString()}");
-                }
-                catch (Exception ex) { log.Add($"{p.Id}:{ex.Message}"); }
-        return $"Firefox opened before the website change restarted ({old.Count} processes) {string.Join(' ', log)}";
+        foreach (var name in RestartableBrowsers)
+        {
+            var old = Process.GetProcessesByName(name).Where(p =>
+            {
+                try { return p.SessionId == session && p.StartTime < changed; } catch { return false; }
+            }).ToList();
+            if (old.Count == 0) continue;
+            var hadWindow = false;
+            foreach (var p in old)
+                using (p)
+                    try
+                    {
+                        var r = await Apps.CloseAsync(p.Id, force: false); // child processes have no window: they exit with the main one
+                        if ((string?)r["reason"] == "NO_WINDOW") continue;
+                        hadWindow = true;
+                        if ((string?)r["reason"] == "STILL_RUNNING") await Apps.CloseAsync(p.Id, force: true);
+                    }
+                    catch (Exception ex) { log.Add($"{name}:{ex.Message}"); }
+            // Edge/Chrome can keep a windowless background process with the old pages: end what is left of the old ones.
+            await Task.Delay(1500);
+            foreach (var p in Process.GetProcessesByName(name))
+                using (p)
+                    try { if (p.SessionId == session && p.StartTime < changed) p.Kill(); } catch { /* already gone */ }
+            if (!hadWindow) continue; // only a background process: nothing the user was looking at
+            try { UserSession.Run($"reopen {name}", TimeSpan.FromSeconds(10)); log.Add($"{name}:reopened"); }
+            catch (Exception ex) { log.Add($"{name}:reopen failed {ex.Message}"); }
+        }
+        if (webChangedAt == changed) webChangedAt = DateTime.MinValue; // a newer change during the restart runs again next tick
+        return log.Count == 0 ? null : $"Browsers opened before the website change restarted: {string.Join(' ', log)}";
+    }
+
+    /// <summary>Helper side (runs as the signed-in user): starts one of the fixed browsers again, restoring its last session.</summary>
+    public static string Reopen(string name)
+    {
+        if (!RestartableBrowsers.Contains(name)) return "UNKNOWN";
+        var exe = name + ".exe";
+        string? path = null;
+        foreach (var root in new[] { Microsoft.Win32.Registry.CurrentUser, Microsoft.Win32.Registry.LocalMachine })
+        {
+            using var k = root.OpenSubKey($@"SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\{exe}");
+            if (k?.GetValue(null) is string v && File.Exists(v.Trim('"'))) { path = v.Trim('"'); break; }
+        }
+        if (path is null) return "NOT_FOUND";
+        // Chromium browsers reopen the tabs that were open; Firefox offers "Restore previous session" itself.
+        Process.Start(new ProcessStartInfo(path, name == "firefox" ? "" : "--restore-last-session") { UseShellExecute = false })?.Dispose();
+        return "OK";
     }
 
     static Policy Load()
@@ -133,7 +168,9 @@ public static class Parental
         GetWindowThreadProcessId(hwnd, out var pid);
         using var proc = Process.GetProcessById((int)pid);
         string? path = null, description = null;
-        try { path = proc.MainModule?.FileName; description = proc.MainModule?.FileVersionInfo.FileDescription; } catch { /* elevated */ }
+        // Games behind anti-cheat (Fortnite, Rocket League…) refuse MainModule; the limited query still gives the exe path.
+        path = ImagePath((int)pid);
+        try { description = FileVersionInfo.GetVersionInfo(path ?? proc.MainModule!.FileName).FileDescription; } catch { /* unreadable */ }
         var exe = Path.GetFileName(path ?? proc.ProcessName + ".exe");
         if (exe.Equals("explorer.exe", StringComparison.OrdinalIgnoreCase) || exe.Equals("LockApp.exe", StringComparison.OrdinalIgnoreCase)) return "{}";
         var name = string.IsNullOrWhiteSpace(description) ? proc.ProcessName : description.Trim();
@@ -196,7 +233,7 @@ public static class Parental
     // Never games, even full screen: launchers, browsers, players, office and tools (blocking games closes the game, so a
     // false positive here would close the browser or a video).
     static readonly string[] NotGames = ["steam.exe", "steamwebhelper.exe", "epicgameslauncher.exe", "eadesktop.exe", "ubisoftconnect.exe",
-        "riotclientservices.exe", "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "brave.exe", "vivaldi.exe", "vlc.exe",
+        "riotclientservices.exe", "epicwebhelper.exe", "steamservice.exe", "steamerrorreporter.exe","chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "brave.exe", "vivaldi.exe", "vlc.exe",
         "mpc-hc64.exe", "wmplayer.exe", "powerpnt.exe", "obs64.exe", "discord.exe", "spotify.exe", "applicationframehost.exe", "explorer.exe"];
 
     /// <summary>Two signals: installed in a game store folder, or a full-screen 3D app that is not a browser/player.
@@ -206,8 +243,63 @@ public static class Parental
         var p = (path ?? "").ToLowerInvariant();
         if (NotGames.Contains(Path.GetFileName(p))) return false;
         if (GameFolders.Any(p.Contains)) return true;
+        if (p.Length > 0 && (HasGameFiles(p) || LibraryFolders().Any(d => p.StartsWith(d)))) return true;
         return SHQueryUserNotificationState(out var state) == 0 && state == 3; // QUNS_RUNNING_D3D_FULL_SCREEN
     }
+
+    // Files only games ship (Epic install marker, anti-cheat, Unity, Steam/Epic SDKs): catches a game on any drive and in any folder.
+    static readonly string[] GameMarkers = [".egstore", "easyanticheat", "battleye", "unityplayer.dll", "gameassembly.dll",
+        "steam_api64.dll", "steam_api.dll", "steam_appid.txt", "eossdk-win64-shipping.dll"];
+
+    /// <summary>A game marker next to the exe or up to four folders above it (Unreal games keep the exe in Binaries\Win64).</summary>
+    public static bool HasGameFiles(string exePath)
+    {
+        var dir = Path.GetDirectoryName(exePath);
+        for (int i = 0; i < 5 && dir is not null && Path.GetDirectoryName(dir) is not null; i++, dir = Path.GetDirectoryName(dir))
+            if (GameMarkers.Any(m => Path.Exists(Path.Combine(dir, m)))) return true;
+        return false;
+    }
+
+    /// <summary>Where Epic and Steam really install games (they can be on another drive), lower case with a trailing \.</summary>
+    static List<string> LibraryFolders()
+    {
+        var dirs = new List<string>();
+        try // Epic: one JSON manifest per installed game
+        {
+            var manifests = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), @"Epic\EpicGamesLauncher\Data\Manifests");
+            foreach (var f in Directory.EnumerateFiles(manifests, "*.item").Take(500))
+                try { if (JsonNode.Parse(File.ReadAllText(f))?["InstallLocation"] is JsonValue v && (string?)v is { Length: > 3 } loc) dirs.Add(loc); } catch { /* broken manifest */ }
+        }
+        catch { /* Epic not installed */ }
+        try // Steam: every library listed in libraryfolders.vdf
+        {
+            using var k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Valve\Steam");
+            if (k?.GetValue("SteamPath") is string steam)
+            {
+                var vdf = Path.Combine(steam, "steamapps", "libraryfolders.vdf");
+                foreach (System.Text.RegularExpressions.Match m in System.Text.RegularExpressions.Regex.Matches(File.ReadAllText(vdf), "\"path\"\\s+\"([^\"]+)\""))
+                    dirs.Add(Path.Combine(m.Groups[1].Value.Replace(@"\\", @"\"), "steamapps", "common"));
+            }
+        }
+        catch { /* Steam not installed */ }
+        return [.. dirs.Select(d => d.TrimEnd('\\', '/').ToLowerInvariant() + @"\").Where(d => d.Length > 4)];
+    }
+
+    /// <summary>Full exe path with PROCESS_QUERY_LIMITED_INFORMATION, which also works for protected (anti-cheat) processes.</summary>
+    static string? ImagePath(int pid)
+    {
+        var h = OpenProcess(0x1000, false, pid);
+        if (h == IntPtr.Zero) return null;
+        try
+        {
+            var sb = new System.Text.StringBuilder(1024); var len = sb.Capacity;
+            return QueryFullProcessImageName(h, 0, sb, ref len) ? sb.ToString() : null;
+        }
+        finally { CloseHandle(h); }
+    }
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
+    [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, int flags, System.Text.StringBuilder name, ref int size);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
 
     [DllImport("user32.dll")] static extern bool LockWorkStation();
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();

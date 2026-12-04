@@ -1,81 +1,152 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { ago, api, errText, supabase } from "./api";
-import type { CenterRequest } from "./api";
-import type { Data } from "./data";
+import { Check, Copy, Share2 } from "lucide-react";
+import { TERMS, ago, api, errText, supabase } from "./api";
+import type { CenterRequest, Member, OrgKind } from "./api";
+import { termsOf, type Data } from "./data";
 import { Qr, joinLink } from "./Qr";
 import { Header, Sheet } from "./ui";
 
-/** Profile section: the administrator invites teachers; a new account joins a center with an invitation code. */
+/** Which groups someone sees: all of them, or a list. Shared by invitations and by editing a member. */
+type Scope = { all: boolean; ids: Set<string> };
+
+function ScopePicker({ data, scope, set }: { data: Data; scope: Scope; set: (s: Scope) => void }) {
+  const t = termsOf(data);
+  return (
+    <>
+      <label className="check-row"><input type="checkbox" checked={scope.all} onChange={(e) => set({ ...scope, all: e.target.checked })} />
+        <span><b>Todos los {t.groups.toLowerCase()}</b><small className="muted"> · también los ordenadores sin {t.group}</small></span></label>
+      {!scope.all && (data.groups.length ? data.groups.map((g) => (
+        <label key={g.id} className="check-row"><input type="checkbox" checked={scope.ids.has(g.id)} onChange={(e) => {
+          const ids = new Set(scope.ids); if (e.target.checked) ids.add(g.id); else ids.delete(g.id); set({ ...scope, ids });
+        }} /><span>{g.name}</span></label>
+      )) : <p className="muted">Todavía no hay {t.groups.toLowerCase()}. Créalos en {t.groups}.</p>)}
+    </>
+  );
+}
+
+/** Profile/Members section: request an organization, invite and manage members, or join one with an invitation. */
 export function CenterCard({ data }: { data: Data }) {
-  const [invite, setInvite] = useState<string | null>(null);
+  const t = termsOf(data);
+  const [inviting, setInviting] = useState<Scope | null>(null), [invite, setInvite] = useState<string | null>(null), [copied, setCopied] = useState(false);
   const [code, setCode] = useState(() => new URLSearchParams(location.hash.split("?")[1] ?? "").get("code") ?? ""), [err, setErr] = useState(""), [busy, setBusy] = useState(false);
+  const [kind, setKind] = useState<OrgKind>("company");
   const [remove, setRemove] = useState<{ id: string; text: string } | null>(null);
+  const [editing, setEditing] = useState<{ m: Member; scope: Scope } | null>(null);
+  const scopeOf = (m: Member) => m.all_groups ? `Todos los ${t.groups.toLowerCase()}` : m.center_member_groups.length
+    ? m.center_member_groups.map((g) => data.groups.find((x) => x.id === g.group_id)?.name).filter(Boolean).join(", ") : `Sin ${t.groups.toLowerCase()}: no ve ningún ordenador`;
 
   async function run(task: () => Promise<void>) {
     setBusy(true); setErr("");
     try { await task(); data.reload(); } catch (e) { setErr(errText((e as Error).message)); }
     setBusy(false);
   }
-  const makeInvite = () => run(async () => setInvite((await api<{ code: string }>("/api/center/invite", { method: "POST" })).code));
+  const makeInvite = () => run(async () => {
+    const r = await api<{ code: string }>("/api/center/invite", { method: "POST", body: JSON.stringify({ all_groups: inviting!.all, group_ids: [...inviting!.ids] }) });
+    setInvite(r.code);
+  });
+  const saveScope = () => run(async () => {
+    await api(`/api/center/members/${editing!.m.member_id}`, { method: "PATCH", body: JSON.stringify({ all_groups: editing!.scope.all, group_ids: [...editing!.scope.ids] }) });
+    setEditing(null);
+  });
   const join = (e: FormEvent) => { e.preventDefault(); run(async () => { await api("/api/center/join", { method: "POST", body: JSON.stringify({ code }) }); setCode(""); }); };
   const ask = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
-    run(() => api("/api/center/request", { method: "POST", body: JSON.stringify({ name: f.get("name"), }) }));
+    run(() => api("/api/center/request", { method: "POST", body: JSON.stringify({ name: f.get("name"), kind }) }));
   };
   const drop = (id: string) => run(async () => { await api(`/api/center/members/${id}`, { method: "DELETE" }); setRemove(null); });
   const leave = async () => drop((await supabase.auth.getSession()).data.session!.user.id);
+  const link = invite ? joinLink(location.origin, invite) : "";
+  const share = async () => {
+    const text = `Te invito a ${data.profile?.display_name ?? "nuestra organización"} en PC CONTROL como ${t.member}. Crea tu cuenta y abre este enlace (válido 48 h): ${link}`;
+    if (navigator.share) await navigator.share({ title: "Invitación a PC CONTROL", text }).catch(() => {});
+    else { await navigator.clipboard.writeText(text); setCopied(true); setTimeout(() => setCopied(false), 2000); }
+  };
 
+  // The platform owner approves organizations in Admin but is not one: no card unless they really are one.
+  if (data.pending !== null && !data.center && data.myRequest?.status !== "approved") return null;
+  const approved = data.myRequest?.status === "approved";
   return (
-    <details className="card center-card fold" open={!!code || data.myRequest?.status === "pending"}>
-      <summary>{data.pending ? "Profesores" : "Centro educativo"}</summary>
+    <details className="card center-card fold" open={!!code || data.myRequest?.status === "pending" || approved}>
+      <summary>{data.center ? t.org : approved ? t.members : "Centro educativo o empresa"}</summary>
       {data.center ? (
         <>
-          <p className="muted">Eres profesor en <b>{data.center.center_name}</b>. Ves sus ordenadores, aulas y alertas.</p>
-          <button className="btn" disabled={busy} onClick={() => setRemove({ id: "", text: "¿Salir del centro?" })}>Salir del centro</button>
+          <p className="muted">Formas parte de <b>{data.center.center_name}</b> como {t.member}. Ves y controlas los ordenadores de los {t.groups.toLowerCase()} que te han asignado, y recibes sus alertas.</p>
+          <button className="btn" disabled={busy} onClick={() => setRemove({ id: "", text: `¿Salir de ${data.center!.center_name}?` })}>Salir</button>
         </>
-      ) : data.myRequest?.status !== "approved" && !data.pending ? (
+      ) : !approved ? (
         <>
           {data.myRequest?.status === "pending" ? (
-            <p className="notice">Solicitud de <b>{data.myRequest.center_name}</b> enviada. Pendiente de aprobación.</p>
+            <p className="notice">Solicitud de {TERMS[data.myRequest.kind ?? "center"].org.toLowerCase()} <b>{data.myRequest.center_name}</b> enviada. Mientras se aprueba, tu cuenta funciona como personal.</p>
           ) : (
             <>
-              <p className="muted">{data.myRequest ? "La solicitud no se aceptó. Puedes enviarla de nuevo." : "Para gestionar un centro (muchos ordenadores y profesores), solicítalo aquí."}</p>
+              <p className="muted">{data.myRequest ? "La solicitud no se aceptó. Puedes enviarla de nuevo." : "¿Gestionas un colegio o una empresa? Pide una cuenta de organización: podrás crear grupos de ordenadores e invitar a profesores o responsables."}</p>
               <form className="sheet-form" onSubmit={ask}>
-                <label>Nombre del centro<input name="name" maxLength={80} required /></label>
-                <p className="muted small">Al aceptar, el propietario de la app podrá ver tus ordenadores (solo verlos) para darte soporte.</p>
-                <button className="btn primary" disabled={busy}>Solicitar cuenta de centro</button>
+                <div className="segmented" role="group" aria-label="Tipo de organización">
+                  {(["company", "center"] as const).map((k) => <button type="button" key={k} aria-pressed={kind === k} className={kind === k ? "active" : ""} onClick={() => setKind(k)}>{TERMS[k].org}</button>)}
+                </div>
+                <label>Nombre {kind === "company" ? "de la empresa" : "del centro"}<input name="name" maxLength={80} required /></label>
+                <p className="muted small">Al aceptarla, el propietario de la plataforma podrá ver tus ordenadores (solo verlos) para darte soporte.</p>
+                <button className="btn primary" disabled={busy}>Solicitar cuenta de {kind === "company" ? "empresa" : "centro"}</button>
               </form>
             </>
           )}
           {data.loaded && !data.devices.length && (
             <form className="sheet-form" onSubmit={join}>
-              <label>¿Eres profesor? Código de invitación<input value={code} maxLength={12} autoCapitalize="characters" onChange={(e) => setCode(e.target.value)} /></label>
-              <button className="btn" disabled={busy || !code.trim()}>Unirme al centro</button>
+              <label>¿Te han invitado? Código de invitación<input value={code} maxLength={12} autoCapitalize="characters" onChange={(e) => setCode(e.target.value)} /></label>
+              <button className="btn" disabled={busy || !code.trim()}>Unirme</button>
             </form>
           )}
         </>
       ) : (
         <>
-          <p className="muted">Invita a profesores para que vean las aulas y las alertas. No pueden vincular, desvincular ni gestionar grupos.</p>
+          <p className="muted">Cada {t.member} solo ve y controla los ordenadores de sus {t.groups.toLowerCase()}: apagar, bloquear, webs, horarios… Un bloqueo solo lo quita quien lo puso o tú. No pueden vincular, desvincular ni crear {t.groups.toLowerCase()}.</p>
           {data.teachers.length > 0 && (
             <ul className="apps-list">
-              {data.teachers.map((t) => (
-                <li key={t.member_id}><span className="grow">{t.name}</span>
-                  <button className="btn small" disabled={busy} onClick={() => setRemove({ id: t.member_id, text: `¿Quitar a ${t.name}?` })}>Quitar</button></li>
+              {data.teachers.map((m) => (
+                <li key={m.member_id}><span className="grow">{m.name}<small className="muted">{scopeOf(m)}</small></span>
+                  <button className="btn small" disabled={busy} onClick={() => setEditing({ m, scope: { all: m.all_groups, ids: new Set(m.center_member_groups.map((g) => g.group_id)) } })}>{t.groups}</button>
+                  <button className="btn small" disabled={busy} onClick={() => setRemove({ id: m.member_id, text: `¿Quitar a ${m.name}?` })}>Quitar</button></li>
               ))}
             </ul>
           )}
-          <button className="btn primary" disabled={busy} onClick={makeInvite}>Invitar profesor</button>
-          {invite && <><div className="code-box"><span>{invite.slice(0, 4)}-{invite.slice(4)}</span></div>
-            <Qr text={joinLink(location.origin, invite)} />
-            <p className="muted small">Para un solo profesor, válido 48 horas. Que escanee el QR con la cámara (o escriba el código en Perfil) tras crear su cuenta.</p></>}
+          <button className="btn primary" disabled={busy} onClick={() => { setInvite(null); setInviting({ all: false, ids: new Set() }); }}>Invitar {t.member}</button>
         </>
       )}
       {err && <p className="notice bad">{err}</p>}
+
+      {inviting && (
+        <Sheet title={`Invitar ${t.member}`} onClose={() => setInviting(null)}>
+          {!invite ? (
+            <>
+              <p className="muted">Elige qué {t.groups.toLowerCase()} verá. Podrás cambiarlo después.</p>
+              <ScopePicker data={data} scope={inviting} set={setInviting} />
+              <button className="btn primary" disabled={busy || (!inviting.all && !inviting.ids.size)} onClick={makeInvite}>Crear invitación</button>
+            </>
+          ) : (
+            <>
+              <p className="muted">Envíale el enlace. Crea su cuenta (o entra con la suya, sin ordenadores propios) y lo abre: queda unido al momento. Válido 48 horas y para una sola persona.</p>
+              <div className="code-box"><span>{invite.slice(0, 4)}-{invite.slice(4)}</span>
+                <button className="icon-btn" aria-label="Copiar enlace" onClick={() => { navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>
+                  {copied ? <Check size={20} className="accent" /> : <Copy size={20} />}</button></div>
+              <button className="btn primary" onClick={share}><Share2 size={18} />Compartir invitación</button>
+              <Qr text={link} />
+              <p className="muted small center-text">También puede escanear el QR o escribir el código en Perfil.</p>
+            </>
+          )}
+        </Sheet>
+      )}
+      {editing && (
+        <Sheet title={`${t.groups} de ${editing.m.name}`} onClose={() => setEditing(null)}>
+          <ScopePicker data={data} scope={editing.scope} set={(scope) => setEditing({ ...editing, scope })} />
+          <p className="muted small">Solo verá y controlará esos ordenadores, y solo recibirá sus alertas.</p>
+          <button className="btn primary" disabled={busy} onClick={saveScope}>Guardar</button>
+          <button className="btn" onClick={() => setEditing(null)}>Cancelar</button>
+        </Sheet>
+      )}
       {remove && (
         <Sheet title={remove.text} onClose={() => setRemove(null)}>
-          <p className="muted">Dejará de ver los ordenadores y las alertas del centro.</p>
+          <p className="muted">Dejará de ver los ordenadores y las alertas de la organización.</p>
           <button className="btn danger-fill" disabled={busy} onClick={() => (remove.id ? drop(remove.id) : leave())}>Aceptar</button>
           <button className="btn" onClick={() => setRemove(null)}>Cancelar</button>
         </Sheet>
@@ -84,12 +155,12 @@ export function CenterCard({ data }: { data: Data }) {
   );
 }
 
-/** Only the platform owner gets this: accept or reject the centers waiting. */
+/** Only the platform owner gets this: accept or reject the organizations waiting. */
 export function CenterRequests({ data }: { data: Data }) {
   if (!data.pending?.length) return null;
   return (
     <section className="requests">
-      <h2>Solicitudes de centro</h2>
+      <h2>Solicitudes pendientes</h2>
       {data.pending.map((r) => <RequestRow key={r.user_id} r={r} reload={data.reload} />)}
     </section>
   );
@@ -105,7 +176,7 @@ function RequestRow({ r, reload }: { r: CenterRequest; reload: () => void }) {
   }
   return (
     <div className="card center-card">
-      <div><strong>{r.center_name}</strong><small className="muted block">{r.email}</small></div>
+      <div><strong>{r.center_name}</strong> <span className="tag">{TERMS[r.kind ?? "center"].org}</span><small className="muted block">{r.email} · {ago(r.created_at)}</small></div>
       <div className="two-buttons">
         <button className="btn primary" disabled={busy} onClick={() => decide(true)}>Aceptar</button>
         <button className="btn danger-outline" disabled={busy} onClick={() => decide(false)}>Rechazar</button>
@@ -115,21 +186,23 @@ function RequestRow({ r, reload }: { r: CenterRequest; reload: () => void }) {
   );
 }
 
-const STATE = { pending: "Pendiente", approved: "Aprobado", rejected: "Rechazado" };
+const STATE = { pending: "Pendiente", approved: "Aprobada", rejected: "Rechazada" };
 
 /** Owner-only screen: always reachable, even with nothing to decide. */
 export function Admin({ data, go }: { data: Data; go: (p: string) => void }) {
-  const done = data.requests.filter((r) => r.status !== "pending");
+  const mine = data.myRequest?.user_id; // the owner's own row exists only in test mode
+  const done = data.requests.filter((r) => r.status !== "pending" && r.user_id !== mine);
   return (
     <>
-      <Header title="Administración" sub="Cuentas de centro" />
-      {data.pending?.length ? <CenterRequests data={data} /> : <p className="muted">No hay solicitudes pendientes. Cuando un centro la envíe, te llegará un aviso y aparecerá aquí.</p>}
+      <Header title="Administración" sub="Cuentas de centro y de empresa" />
+      <TestMode data={data} />
+      {data.pending?.length ? <CenterRequests data={data} /> : <p className="muted">No hay solicitudes pendientes. Cuando alguien pida una cuenta de centro o de empresa, te llegará un aviso y aparecerá aquí.</p>}
       {done.length > 0 && (
         <section className="card center-card">
           <h2>Resueltas</h2>
           <ul className="apps-list">
             {done.map((r) => (
-              <li key={r.user_id}><span className="grow">{r.center_name}<small className="muted block">{r.email}</small></span>
+              <li key={r.user_id}><span className="grow">{r.center_name} <span className="tag">{TERMS[r.kind ?? "center"].org}</span><small className="muted block">{r.email}</small></span>
                 {r.status === "approved" ? <button className="btn small" onClick={() => go(`/admin/${r.user_id}`)}>Ver ordenadores</button> : <small className="muted">{STATE[r.status]}</small>}</li>
             ))}
           </ul>
@@ -139,16 +212,48 @@ export function Admin({ data, go }: { data: Data; go: (p: string) => void }) {
   );
 }
 
+/** Owner only: turn their own account into a real school or company to try everything, and back. */
+function TestMode({ data }: { data: Data }) {
+  const cur = data.myRequest?.status === "approved" ? data.myRequest.kind ?? "center" : null;
+  const [busy, setBusy] = useState(false), [err, setErr] = useState(""), [off, setOff] = useState(false);
+  async function set(kind: OrgKind | null) {
+    setBusy(true); setErr("");
+    try { await api("/api/center/test-mode", { method: "POST", body: JSON.stringify({ kind }) }); data.reload(); }
+    catch (e) { setErr(errText((e as Error).message)); }
+    setBusy(false); setOff(false);
+  }
+  return (
+    <section className="card center-card">
+      <div><strong>Modo prueba</strong><small className="muted block">Convierte tu cuenta en centro o empresa de verdad para probarlo todo: {`${TERMS.center.groups.toLowerCase()}/${TERMS.company.groups.toLowerCase()}`}, invitaciones y bloqueos. Al apagarlo vuelves a ser solo propietario.</small></div>
+      <div className="segmented" role="group" aria-label="Modo prueba">
+        <button aria-pressed={cur === null} className={cur === null ? "active" : ""} disabled={busy} onClick={() => cur !== null && (data.teachers.length ? setOff(true) : set(null))}>Apagado</button>
+        {(["center", "company"] as const).map((k) => (
+          <button key={k} aria-pressed={cur === k} className={cur === k ? "active" : ""} disabled={busy || cur === k} onClick={() => set(k)}>{TERMS[k].org}</button>
+        ))}
+      </div>
+      {cur && <p className="notice">Activo: tu cuenta funciona como <b>{TERMS[cur].org.toLowerCase()}</b>. Mira {TERMS[cur].groups} y {TERMS[cur].members} en el menú.</p>}
+      {err && <p className="notice bad">{err}</p>}
+      {off && (
+        <Sheet title="¿Apagar el modo prueba?" onClose={() => setOff(false)}>
+          <p className="muted">Se quitarán los {data.teachers.length} miembros de prueba y las invitaciones pendientes: dejarán de ver tus ordenadores. Tus {TERMS.center.groups.toLowerCase()}/grupos y ordenadores se quedan.</p>
+          <button className="btn danger-fill" disabled={busy} onClick={() => set(null)}>Apagar</button>
+          <button className="btn" onClick={() => setOff(false)}>Cancelar</button>
+        </Sheet>
+      )}
+    </section>
+  );
+}
+
 type Overview = { center: string; groups: { id: string; name: string }[]; devices: { id: string; name: string; group_id: string | null; online: boolean; last_seen_at: string | null }[] };
 
-/** Owner-only, read-only: the PCs of an approved center, by classroom. */
+/** Owner-only, read-only: the PCs of an approved organization, by group. */
 export function CenterView({ id, go }: { id: string; go: (p: string) => void }) {
   const [o, setO] = useState<Overview | null>(null), [err, setErr] = useState("");
   useEffect(() => { api<Overview>(`/api/center/overview/${id}`).then(setO).catch((e) => setErr(errText((e as Error).message))); }, [id]);
-  const rooms = o ? [...o.groups, { id: "", name: "Sin aula" }].map((g) => ({ ...g, pcs: o.devices.filter((d) => (d.group_id ?? "") === g.id) })).filter((g) => g.pcs.length) : [];
+  const rooms = o ? [...o.groups, { id: "", name: "Sin grupo" }].map((g) => ({ ...g, pcs: o.devices.filter((d) => (d.group_id ?? "") === g.id) })).filter((g) => g.pcs.length) : [];
   return (
     <>
-      <Header title={o?.center ?? "Centro"} back sub={o ? `${o.devices.length} ordenadores · solo lectura` : undefined} />
+      <Header title={o?.center ?? "Organización"} back sub={o ? `${o.devices.length} ordenadores · solo lectura` : undefined} />
       {err && <p className="notice bad">{err}</p>}
       {!o && !err && <p className="muted center-text">Cargando…</p>}
       {rooms.map((g) => (
@@ -162,7 +267,7 @@ export function CenterView({ id, go }: { id: string; go: (p: string) => void }) 
           </ul>
         </details>
       ))}
-      {o && !o.devices.length && <p className="muted center-text">Este centro aún no tiene ordenadores.</p>}
+      {o && !o.devices.length && <p className="muted center-text">Aún no tiene ordenadores.</p>}
       <button className="btn" onClick={() => go("/admin")}>Volver</button>
     </>
   );

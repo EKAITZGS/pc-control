@@ -1,6 +1,7 @@
 import { newPairingCode, sha256Hex } from "./auth";
 import { COMMAND_TTL_MS, CONFIRM_REQUIRED, isUuid, type Operation } from "@pc-control/protocol";
-import { GROUP_DEFAULTS, parseSettingsPatch } from "./parental";
+import { memberSees } from "./center";
+import { GROUP_DEFAULTS, lockPatch, parseSettingsPatch, RELEASED_SETTINGS } from "./parental";
 import { db, type SupabaseEnv } from "./supabase";
 
 type Hub = (deviceId: string) => { fetch(url: string, init?: RequestInit): Promise<Response> };
@@ -36,7 +37,7 @@ const members = async (env: SupabaseEnv, userId: string, groupId: string) =>
   (await rows<{ id: string }>(env, `devices?group_id=eq.${groupId}&user_id=eq.${userId}&revoked_at=is.null&select=id`)).map((d) => d.id);
 
 /** Everything under /api/groups. The secret key bypasses RLS, so every query filters by user_id. */
-export async function groupRoute(req: Request, env: SupabaseEnv, userId: string, hub: Hub): Promise<Response> {
+export async function groupRoute(req: Request, env: SupabaseEnv, userId: string, hub: Hub, me: string = userId): Promise<Response> {
   const { pathname } = new URL(req.url);
   const b = (await req.json().catch(() => null)) as Record<string, unknown> | null;
   const name = typeof b?.name === "string" ? b.name.trim() : "";
@@ -52,19 +53,26 @@ export async function groupRoute(req: Request, env: SupabaseEnv, userId: string,
   const mine = `device_groups?id=eq.${m[1]}&user_id=eq.${userId}`;
   const [group] = await rows<Group>(env, `${mine}&select=*`);
   if (!group) return err(404, "NOT_FOUND");
+  // A teacher only touches the classrooms the center assigned to them (same rule as RLS: member_sees).
+  if (!(await memberSees(env, me, userId, group.id))) return err(404, "NOT_FOUND");
 
-  if (!m[2] && req.method === "DELETE") { // the PCs keep the settings they have; they just leave the group
+  if (!m[2] && req.method === "DELETE") { // its PCs leave it and lose its rules (no classroom block left behind)
+    const ids = await members(env, userId, group.id);
     await rows(env, mine, { method: "DELETE" });
+    await applySettings(env, userId, hub, ids, RELEASED_SETTINGS);
     return new Response(null, { status: 204 });
   }
 
   if (m[2] === "/settings" && req.method === "PATCH") {
     const parsed = parseSettingsPatch(b);
     if ("error" in parsed) return err(400, parsed.error);
-    const settings = { ...group.settings, ...parsed.patch };
+    // A classroom/department lock belongs to whoever set it: only they or the administrator undo it.
+    const guarded = lockPatch(parsed.patch, group.settings.locked_by as string | null | undefined, me, userId);
+    if ("error" in guarded) return err(403, guarded.error);
+    const settings = { ...group.settings, ...guarded.patch };
     await rows(env, mine, { method: "PATCH", body: JSON.stringify({ settings }) });
     // Only what changed is copied, so a per-PC exception on another setting survives.
-    const result = await applySettings(env, userId, hub, await members(env, userId, group.id), parsed.patch);
+    const result = await applySettings(env, userId, hub, await members(env, userId, group.id), guarded.patch);
     return Response.json({ settings, ...result });
   }
 
@@ -75,11 +83,14 @@ export async function groupRoute(req: Request, env: SupabaseEnv, userId: string,
     for (const part of chunks(add as string[], 100))
       joined.push(...(await rows<{ id: string }>(env, `devices?id=in.(${part})&user_id=eq.${userId}&revoked_at=is.null&select=id`,
         { method: "PATCH", body: JSON.stringify({ group_id: group.id }) })).map((d) => d.id));
+    const left: string[] = [];
     for (const part of chunks(remove as string[], 100))
-      await rows(env, `devices?id=in.(${part})&user_id=eq.${userId}&group_id=eq.${group.id}&select=id`,
-        { method: "PATCH", body: JSON.stringify({ group_id: null }) });
-    // A PC that joins takes all of the group's settings.
-    return Response.json(await applySettings(env, userId, hub, joined, group.settings));
+      left.push(...(await rows<{ id: string }>(env, `devices?id=in.(${part})&user_id=eq.${userId}&group_id=eq.${group.id}&select=id`,
+        { method: "PATCH", body: JSON.stringify({ group_id: null }) })).map((d) => d.id));
+    // A PC that joins takes all of the group's settings; one that leaves is set free of them.
+    const a = await applySettings(env, userId, hub, joined, group.settings);
+    const r = await applySettings(env, userId, hub, left, RELEASED_SETTINGS);
+    return Response.json({ applied: a.applied + r.applied, failed: a.failed + r.failed });
   }
 
   if (m[2] === "/pairing-code" && (req.method === "POST" || req.method === "DELETE")) {
@@ -103,7 +114,7 @@ export async function groupRoute(req: Request, env: SupabaseEnv, userId: string,
     if (!ids.length) return Response.json({ results: [] });
     const expires_at = new Date(Date.now() + COMMAND_TTL_MS).toISOString();
     const orders = await rows<{ id: string; device_id: string }>(env, "commands",
-      { method: "POST", body: JSON.stringify(ids.map((device_id) => ({ user_id: userId, device_id, operation, expires_at }))) });
+      { method: "POST", body: JSON.stringify(ids.map((device_id) => ({ user_id: userId, actor_id: me, device_id, operation, expires_at }))) });
     const results: { id: string; device_id: string; status: string; error?: string }[] = [];
     for (const batch of chunks(orders, 50))
       await Promise.all(batch.map(async (cmd) => {
