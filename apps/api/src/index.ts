@@ -243,8 +243,8 @@ async function route(req: Request, env: Env): Promise<Response> {
     await audit(env, userId, me, deviceId, "PARENTAL_SETTINGS", { keys: Object.keys(parsed.patch).filter((k) => k !== "timezone") });
     return Response.json(row);
   }
-  if (m[2] === "/usage" && req.method === "GET") {
-    return hub(env, deviceId).fetch(`https://hub/usage?days=${Number(new URL(req.url).searchParams.get("days")) || 7}`);
+  if (m[2] === "/usage" && (req.method === "GET" || req.method === "DELETE")) {
+    return hub(env, deviceId).fetch(`https://hub/usage?days=${Number(new URL(req.url).searchParams.get("days")) || 7}`, { method: req.method });
   }
   if (m[2] === "/live" && req.method === "POST") {
     await audit(env, userId, me, deviceId, "LIVE_VIEW");

@@ -14,7 +14,7 @@ type Settings = {
 };
 type UsageRow = { day: string; exe: string; app: string; game: number; minutes: number };
 type DeviceNote = { id: number; title: string; body: string; created_at: string };
-type Confirm = { title: string; text: string; patch: Partial<Settings>; danger?: boolean; ok?: string };
+type Confirm = { title: string; text: string; patch?: Partial<Settings>; run?: () => Promise<void>; danger?: boolean; ok?: string };
 
 const hm = (min: number) => (min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ""}`);
 const t5 = (t: string | null) => (t ?? "").slice(0, 5);
@@ -28,6 +28,7 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
   const title = group ? `Ajustes: ${group.name}` : inOrg ? termsOf(data).control : "Control parental";
   const [s, setS] = useState<Settings | null>(null);
   const [usage, setUsage] = useState<UsageRow[]>([]);
+  const [week, setWeek] = useState(false);
   const [notes, setNotes] = useState<DeviceNote[]>([]);
   const [confirm, setConfirm] = useState<Confirm | null>(null);
   const [err, setErr] = useState(""), [busy, setBusy] = useState(false);
@@ -49,8 +50,9 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
     supabase.from("device_settings").select("*").eq("device_id", id).single().then(({ data: row }) => load(row));
     supabase.from("notifications").select("id,title,body,created_at").eq("device_id", id).order("created_at", { ascending: false }).limit(10)
       .then(({ data: n }) => setNotes((n ?? []) as DeviceNote[]));
-    api<UsageRow[]>(`/api/devices/${id}/usage?days=7`).then(setUsage).catch(() => {});
   }, [id]);
+  // Only today unless the week is asked for: less to download each time.
+  useEffect(() => { if (!group) api<UsageRow[]>(`/api/devices/${id}/usage?days=${week ? 7 : 1}`).then(setUsage).catch(() => {}); }, [id, week]);
 
   if (!device) return <><Header title={title} back /><div className="card empty"><p>Ese ordenador no existe.</p></div></>;
   if (!s) return <><Header title={title} back sub={device.name} /><div className="apps-loading"><span className="spinner" /> Cargando…</div></>;
@@ -71,6 +73,11 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
     setBusy(false); setConfirm(null);
   }
   const ask = (c: Confirm) => setConfirm(c);
+  async function act(task: () => Promise<void>) {
+    setBusy(true); setErr("");
+    try { await task(); } catch (e) { setErr(errText((e as Error).message)); }
+    setBusy(false); setConfirm(null);
+  }
   const toggle = (key: keyof Settings, label: string, on: boolean) =>
     ask({ title: `${on ? "¿Activar" : "¿Desactivar"} «${label}»?`, text: on ? "Se aplicará en el PC en menos de un minuto." : "Dejará de aplicarse.", patch: { [key]: on } });
 
@@ -101,7 +108,7 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
   );
 
   // ---------- usage ----------
-  const today = usage[0]?.day;
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: s.timezone }).format(new Date()); // the day as the PC logs it
   const todayRows = usage.filter((u) => u.day === today);
   const todayTotal = todayRows.reduce((a, u) => a + u.minutes, 0), todayGames = todayRows.filter((u) => u.game).reduce((a, u) => a + u.minutes, 0);
   const days = [...new Set(usage.map((u) => u.day))].slice(0, 7).reverse();
@@ -205,6 +212,12 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
                   <span className="grow">{u.app}</span><span className="muted">{hm(u.minutes)}</span></button></li>))}</ul>
             )}
             <small className="muted">Toca una app para marcarla o desmarcarla como juego.</small>
+            <div className="two-buttons">
+              <button className="btn small" onClick={() => setWeek(!week)}>{week ? "Solo hoy" : "Ver la semana"}</button>
+              {!data.center && <button className="btn small danger-outline" disabled={busy || !usage.length} onClick={() => ask({ title: "¿Borrar el registro de actividad?", danger: true, ok: "Borrar",
+                text: "Se borra todo el uso guardado de este ordenador y no se puede recuperar. El límite diario de juego de hoy vuelve a empezar de cero.",
+                run: async () => { await api(`/api/devices/${id}/usage`, { method: "DELETE" }); setUsage([]); } })}>Borrar registro</button>}
+            </div>
           </div>
         )}
 
@@ -298,10 +311,12 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
         <PushSetup />
       </div>
 
-      {notes.length > 0 && (<>
-        <h2 className="section-title">Últimos avisos</h2>
-        <ul className="card notes-list">{notes.map((n) => <li key={n.id}><strong>{n.title}</strong><span>{n.body}</span><small className="muted">{ago(n.created_at)}</small></li>)}</ul>
-      </>)}
+      {notes.length > 0 && (
+        <details className="card fold">
+          <summary>Últimos avisos <span className="muted">· {notes.length}</span></summary>
+          <ul className="notes-list">{notes.map((n) => <li key={n.id}><strong>{n.title}</strong><span>{n.body}</span><small className="muted">{ago(n.created_at)}</small></li>)}</ul>
+        </details>
+      )}
 
       <button className="btn danger-outline" disabled={busy} onClick={() => ask({ title: "¿Desactivar todo el control parental?", danger: true, ok: "Desactivar todo",
         text: "Se desbloquea el PC, los juegos y las webs, y se quitan límites, horarios, registro y avisos de este ordenador.",
@@ -315,7 +330,7 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
       {confirm && (
         <Sheet title={confirm.title} onClose={() => setConfirm(null)}>
           <p className="muted">{confirm.text}</p>
-          <button className={`btn ${confirm.danger ? "danger-fill" : "primary"}`} disabled={busy} onClick={() => save(confirm.patch)}>
+          <button className={`btn ${confirm.danger ? "danger-fill" : "primary"}`} disabled={busy} onClick={() => (confirm.run ? act(confirm.run) : save(confirm.patch!))}>
             {busy ? <span className="spinner" /> : confirm.ok ?? "Aceptar"}</button>
           <button className="btn" onClick={() => setConfirm(null)}>Cancelar</button>
         </Sheet>

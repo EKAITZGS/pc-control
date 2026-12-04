@@ -44,8 +44,8 @@ export function adminOnly(method: string, pathname: string): boolean {
   if (pathname === "/api/groups") return method === "POST";
   if (/^\/api\/groups\/[^/]+$/.test(pathname)) return true; // delete
   if (/^\/api\/groups\/[^/]+\/(devices|pairing-code)$/.test(pathname)) return true;
-  // unlink a PC, or erase the account's alerts or activity log
-  return method === "DELETE" && (pathname === "/api/notifications" || pathname === "/api/activity" || /^\/api\/devices\/[^/]+$/.test(pathname));
+  // unlink a PC, or erase the account's alerts or activity log, or a PC's usage log
+  return method === "DELETE" && (pathname === "/api/notifications" || pathname === "/api/activity" || /^\/api\/devices\/[^/]+(\/usage)?$/.test(pathname));
 }
 
 /** Everything under /api/center. `me` is who is signed in; `account` is whose PCs they work on. */

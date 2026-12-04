@@ -98,6 +98,11 @@ export class DeviceHub extends DurableObject<PushEnv> {
       this.agent()?.send(JSON.stringify({ type: "WATCH", protocol_version: 1, timestamp: new Date().toISOString(), payload: { seconds: 90 } }));
       return new Response(null, { status: 204 });
     }
+    if (path === "/usage" && req.method === "DELETE") {
+      this.ctx.storage.sql.exec("DELETE FROM usage");
+      await this.pushPolicy(); // today's game minutes start again, so a daily limit may lift
+      return new Response(null, { status: 204 });
+    }
     if (path === "/usage") return Response.json(this.usage(Number(new URL(req.url).searchParams.get("days")) || 7));
     if (path === "/disconnect") {
       this.ctx.storage.sql.exec("DELETE FROM screen");
