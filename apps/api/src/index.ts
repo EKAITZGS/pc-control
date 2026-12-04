@@ -3,7 +3,7 @@ import { isValidPublicKey, newPairingCode, normalizePairingCode, sha256Hex, veri
 import { DeviceHub } from "./device-hub";
 import { groupRoute } from "./groups";
 import { claimPairRequest, createPairRequest, pollPairRequest } from "./pair-request";
-import { accountOf, adminOnly, audit, canAccessDevice, centerRoute } from "./center";
+import { accountOf, adminOnly, audit, canAccessDevice, centerRoute, isOwner } from "./center";
 import { IMPORTANT_ALERTS, lockPatch, notify, parseSettingsPatch, PUSH_HOSTS, PUSH_LEVELS, type PushEnv } from "./parental";
 import { isTimeZone, nextWeeklyRun } from "./schedule";
 import { db, patch, type SupabaseEnv } from "./supabase";
@@ -137,7 +137,8 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (!(await env.USER_LIMITER.limit({ key: me })).success) return err(429, "RATE_LIMITED");
   // Everything below works on `userId`'s data: the center's for a teacher, with fewer rights.
   const userId = await accountOf(env, me);
-  if (userId !== me && adminOnly(req.method, pathname)) return err(403, "ADMIN_ONLY");
+  // The platform owner inside a center as support keeps the administrator's powers (except inviting, see centerRoute).
+  if (userId !== me && adminOnly(req.method, pathname) && !(await isOwner(env, me))) return err(403, "ADMIN_ONLY");
   if (pathname.startsWith("/api/center/")) return centerRoute(req, env, me, userId);
 
   if (pathname === "/api/notifications" && req.method === "DELETE") {

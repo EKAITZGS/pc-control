@@ -40,30 +40,33 @@ export function useData(): Data {
     const since = new Date(Date.now() - 7 * 86_400_000).toISOString();
     const me = (await supabase.auth.getSession()).data.session?.user.id ?? "";
     const [d, s, sc, ops, pr, pl, gr, nt, cm, rq, ad] = await Promise.all([
-      supabase.from("devices").select("id,name,os_version,created_at,group_id").is("revoked_at", null).order("created_at"),
+      supabase.from("devices").select("id,name,os_version,created_at,group_id,user_id").is("revoked_at", null).order("created_at"),
       supabase.from("device_status").select("*"),
       supabase.from("schedules").select("*").order("created_at", { ascending: false }),
       supabase.from("commands").select("id", { count: "exact", head: true }).gte("created_at", since),
       supabase.from("profiles").select("display_name").eq("id", me).maybeSingle(),
       supabase.from("user_subscriptions").select("plan,max_devices").maybeSingle(),
-      supabase.from("device_groups").select("id,name,settings").order("name"),
-      supabase.from("notifications").select("id,device_id,title,body,created_at").order("created_at", { ascending: false }).limit(200),
+      supabase.from("device_groups").select("id,name,settings,user_id").order("name"),
+      supabase.from("notifications").select("id,device_id,title,body,created_at,user_id").order("created_at", { ascending: false }).limit(200),
       supabase.from("center_members").select("member_id,owner_id,name,center_name,org_kind,all_groups,center_member_groups(group_id)"),
       supabase.from("center_requests").select("user_id,email,center_name,pcs,kind,status,created_at").order("created_at"),
       supabase.from("app_admins").select("user_id"),
     ]);
+    const center = ((cm.data ?? []) as Member[]).find((x) => x.member_id === me) ?? null;
+    // Inside a center (the platform owner as support may also have PCs of their own): only that center's things.
+    const mine = <T,>(rows: T[] | null) => ((rows ?? []) as (T & { user_id?: string })[]).filter((r) => !center || r.user_id === center.owner_id) as T[];
     setState({
       loaded: true,
-      devices: d.data ?? [],
-      groups: (gr.data ?? []) as Group[],
-      notes: (nt.data ?? []) as Note[],
-      center: ((cm.data ?? []) as Member[]).find((x) => x.member_id === me) ?? null,
+      devices: mine(d.data),
+      groups: mine(gr.data) as Group[],
+      notes: mine(nt.data) as Note[],
+      center,
       teachers: ((cm.data ?? []) as Member[]).filter((x) => x.owner_id === me),
       myRequest: ((rq.data ?? []) as CenterRequest[]).find((x) => x.user_id === me) ?? null,
       requests: ad.data?.length ? ((rq.data ?? []) as CenterRequest[]) : [],
       pending: ad.data?.length ? ((rq.data ?? []) as CenterRequest[]).filter((x) => x.status === "pending") : null,
       status: Object.fromEntries((s.data ?? []).map((x: Status) => [x.device_id, x])),
-      schedules: (sc.data ?? []) as Schedule[],
+      schedules: mine(sc.data) as Schedule[],
       ops7d: ops.count ?? 0,
       profile: pr.data, plan: pl.data,
     });

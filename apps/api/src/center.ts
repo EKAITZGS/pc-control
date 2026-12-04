@@ -14,6 +14,15 @@ export async function accountOf(env: SupabaseEnv, userId: string): Promise<strin
   return ((await res.json()) as { owner_id: string }[])[0]?.owner_id ?? userId;
 }
 
+export const SUPPORT_NAME = "Soporte PC CONTROL";
+
+/** Is this person the platform owner (app_admins)? Fails closed. */
+export async function isOwner(env: SupabaseEnv, me: string): Promise<boolean> {
+  const res = await db(env, `app_admins?user_id=eq.${me}&select=user_id`);
+  if (!res.ok) throw new Error(`owner lookup failed: ${res.status}`);
+  return ((await res.json()) as unknown[]).length > 0;
+}
+
 /** Teacher scoping, same rule as RLS (`member_sees`): the owner always; a teacher only their classrooms (or all, if
  *  the administrator ticked «todas»). Fails closed: a failed lookup throws instead of granting access. */
 export async function memberSees(env: SupabaseEnv, me: string, owner: string, groupId: string | null): Promise<boolean> {
@@ -92,6 +101,28 @@ export async function centerRoute(req: Request, env: SupabaseEnv & PushEnv, me: 
     return Response.json({ center: center.center_name, devices, groups: await rooms.json() });
   }
 
+  // The platform owner enters an approved center to control it, as a visible member "Soporte PC CONTROL" with every
+  // classroom (and the administrator's powers, see isOwner in index.ts). The center is told and it is logged; leaving
+  // is the normal DELETE /api/center/members/<me>.
+  const sp = pathname.match(/^\/api\/center\/support\/([^/]+)$/);
+  if (sp && req.method === "POST" && isUuid(sp[1])) {
+    if (!(await isOwner(env, me))) return err(403, "NOT_OWNER");
+    if (sp[1] === me || me !== account) return err(409, "ALREADY_MEMBER");
+    const ok = await db(env, `center_requests?user_id=eq.${sp[1]}&status=eq.approved&select=center_name,kind`);
+    if (!ok.ok) throw new Error(`center lookup failed: ${ok.status}`);
+    const center = ((await ok.json()) as { center_name: string; kind: string }[])[0];
+    if (!center) return err(404, "NOT_FOUND");
+    const mine = await db(env, `center_members?owner_id=eq.${me}&select=member_id&limit=1`);
+    if (!mine.ok) throw new Error(`members lookup failed: ${mine.status}`);
+    if (((await mine.json()) as unknown[]).length) return err(409, "TEST_MODE"); // their own test members would follow them in
+    const ins = await db(env, "center_members", { method: "POST", headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({ member_id: me, owner_id: sp[1], name: SUPPORT_NAME, center_name: center.center_name, org_kind: center.kind, all_groups: true }) });
+    if (!ins.ok) throw new Error(`support insert failed: ${ins.status} ${await ins.text()}`);
+    await audit(env, sp[1], me, null, "SUPPORT_ENTERED");
+    await notify(env, sp[1], null, "Soporte de PC CONTROL", `El soporte de PC CONTROL ha entrado en ${center.center_name} para ayudarte. Lo verás en la lista de miembros mientras esté dentro.`, sp[1]);
+    return new Response(null, { status: 204 });
+  }
+
   if (pathname === "/api/center/join" && req.method === "POST") {
     const code = normalizePairingCode(((await req.json().catch(() => null)) as { code?: unknown } | null)?.code);
     if (!code) return err(400, "INVALID_CODE");
@@ -125,6 +156,21 @@ export async function centerRoute(req: Request, env: SupabaseEnv & PushEnv, me: 
     if (!ins.ok) throw new Error(`test mode request failed: ${ins.status} ${await ins.text()}`);
     const ok = await db(env, `center_requests?user_id=eq.${me}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ status: "approved" }) });
     if (!ok.ok) throw new Error(`test mode approve failed: ${ok.status}`);
+    return new Response(null, { status: 204 });
+  }
+
+  // Stop being a school or company (or withdraw the request): back to a personal account. Members and invitations go,
+  // so nobody keeps seeing these PCs; members are told. PCs and groups stay.
+  if (pathname === "/api/center/quit" && req.method === "POST") {
+    if (me !== account) return err(403, "ADMIN_ONLY");
+    const ms = await db(env, `center_members?owner_id=eq.${me}&select=member_id,center_name`);
+    if (!ms.ok) throw new Error(`members lookup failed: ${ms.status}`);
+    const members = (await ms.json()) as { member_id: string; center_name: string }[];
+    for (const q of [`center_members?owner_id=eq.${me}`, `center_invites?owner_id=eq.${me}`, `center_requests?user_id=eq.${me}`]) {
+      const r = await db(env, q, { method: "DELETE" });
+      if (!r.ok) throw new Error(`quit failed: ${q.split("?")[0]} ${r.status}`);
+    }
+    for (const m of members) await notify(env, m.member_id, null, "Ya no formas parte", `${m.center_name} ha dejado de ser una organización en PC CONTROL: ya no ves sus ordenadores.`, m.member_id);
     return new Response(null, { status: 204 });
   }
 

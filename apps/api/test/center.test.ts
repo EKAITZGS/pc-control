@@ -12,6 +12,26 @@ function fake(reply: (url: string) => Response) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("center", () => {
+  it("only the platform owner enters an approved center as support, visibly, with every classroom", async () => {
+    const C = "00000000-0000-0000-0000-000000000003";
+    const enter = (me: string, account = me) => centerRoute(new Request(`https://x/api/center/support/${C}`, { method: "POST" }), env, me, account);
+    fake((u) => u.includes("app_admins") ? Response.json([]) : Response.json([]));
+    expect((await enter(T)).status).toBe(403);
+    const calls = fake((u) => u.includes("app_admins") ? Response.json([{ user_id: U }]) : u.includes("center_requests") ? Response.json([{ center_name: "IES", kind: "center" }])
+      : u.includes("center_members?owner_id") || u.includes("push_subscriptions") || u.includes("devices?") ? Response.json([]) : new Response(null, { status: 201 }));
+    expect((await enter(U)).status).toBe(204);
+    expect(calls.some((c) => c.startsWith("POST") && c.endsWith("/center_members"))).toBe(true);
+    expect(calls.some((c) => c.startsWith("POST") && c.endsWith("/activity_logs"))).toBe(true);
+    expect((await enter(U, C)).status).toBe(409); // already inside one
+  });
+  it("an organization can stop being one; a teacher cannot do it for them", async () => {
+    const quit = (me: string, account = me) => centerRoute(new Request("https://x/api/center/quit", { method: "POST" }), env, me, account);
+    fake(() => Response.json([]));
+    expect((await quit(T, U)).status).toBe(403);
+    const calls = fake((u) => u.includes("select=member_id") ? Response.json([{ member_id: T, center_name: "IES" }]) : Response.json([]));
+    expect((await quit(U)).status).toBe(204);
+    for (const t of ["center_members", "center_invites", "center_requests"]) expect(calls.some((c) => c.startsWith("DELETE") && c.includes(`/${t}?`))).toBe(true);
+  });
   it("a teacher works on the center's account; a failed lookup never grants one", async () => {
     fake(() => Response.json([{ owner_id: U }]));
     expect(await accountOf(env, T)).toBe(U);

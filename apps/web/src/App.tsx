@@ -121,7 +121,7 @@ function Shell({ session }: { session: Session }) {
     case "join": case "profile": screen = <Profile data={data} session={session} name={name} />; break;
     case "add": screen = data.center ? <Devices data={data} go={go} /> : <AddDevice data={data} go={go} />; break;
     case "link": screen = <LinkPc data={data} go={go} />; break;
-    case "admin": screen = role.owner ? (id ? <CenterView id={id} go={go} /> : <Admin data={data} go={go} />) : <Dashboard data={data} name={name} go={go} />; break;
+    case "admin": screen = role.owner ? (id ? <CenterView id={id} go={go} reload={data.reload} /> : <Admin data={data} go={go} />) : <Dashboard data={data} name={name} go={go} />; break;
     case "alerts": screen = <Alerts data={data} go={go} />; break;
     case "watch": screen = <Watch data={data} go={go} />; break;
     case "parental": screen = id ? <Parental data={data} id={id} /> : <Devices data={data} go={go} />; break;
@@ -152,12 +152,31 @@ function Shell({ session }: { session: Session }) {
           <ChevronRight size={16} className="muted" aria-hidden />
         </a>
       </aside>
-      <main className="content" id="main">{screen}</main>
+      <main className="content" id="main">{role.owner && data.center && <SupportBar data={data} go={go} />}{screen}</main>
       <nav className="tabbar" aria-label="Navegación principal">{tabs.map((n) => (
         <a key={n.key} href={`#/${n.key}`} className={active === n.key ? "active" : ""} aria-current={active === n.key ? "page" : undefined}>
           <n.icon size={22} strokeWidth={active === n.key ? 2.4 : 1.8} aria-hidden /><span>{n.short ?? n.label}</span>{badge(n.key)}
         </a>
       ))}</nav>
+    </div>
+  );
+}
+
+/** The platform owner inside a center as support: always visible, one tap to leave and get their own account back. */
+function SupportBar({ data, go }: { data: Data; go: (p: string) => void }) {
+  const [busy, setBusy] = useState(false);
+  async function leave() {
+    setBusy(true);
+    try {
+      const me = (await supabase.auth.getSession()).data.session!.user.id;
+      await api(`/api/center/members/${me}`, { method: "DELETE" });
+      data.reload(); go("/admin");
+    } finally { setBusy(false); }
+  }
+  return (
+    <div className="notice support-bar" role="status">
+      <span className="grow">Estás dentro de <b>{data.center!.center_name}</b> como soporte. Todo lo que hagas queda en su registro.</span>
+      <button className="btn small" disabled={busy} onClick={leave}>{busy ? <span className="spinner" /> : "Salir"}</button>
     </div>
   );
 }

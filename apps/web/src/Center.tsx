@@ -56,6 +56,7 @@ export function CenterCard({ data }: { data: Data }) {
   };
   const drop = (id: string) => run(async () => { await api(`/api/center/members/${id}`, { method: "DELETE" }); setRemove(null); });
   const leave = async () => drop((await supabase.auth.getSession()).data.session!.user.id);
+  const quit = () => run(async () => { await api("/api/center/quit", { method: "POST" }); setRemove(null); });
   const link = invite ? joinLink(location.origin, invite) : "";
   const share = async () => {
     const text = `Te invito a ${data.profile?.display_name ?? "nuestra organización"} en PC CONTROL como ${t.member}. Crea tu cuenta y abre este enlace (válido 48 h): ${link}`;
@@ -77,7 +78,10 @@ export function CenterCard({ data }: { data: Data }) {
       ) : !approved ? (
         <>
           {data.myRequest?.status === "pending" ? (
-            <p className="notice">Solicitud de {TERMS[data.myRequest.kind ?? "center"].org.toLowerCase()} <b>{data.myRequest.center_name}</b> enviada. Mientras se aprueba, tu cuenta funciona como personal.</p>
+            <>
+              <p className="notice">Solicitud de {TERMS[data.myRequest.kind ?? "center"].org.toLowerCase()} <b>{data.myRequest.center_name}</b> enviada. Mientras se aprueba, tu cuenta funciona como personal.</p>
+              <button className="btn" disabled={busy} onClick={() => setRemove({ id: "quit", text: "¿Cancelar la solicitud?" })}>Cancelar solicitud</button>
+            </>
           ) : (
             <>
               <p className="muted">{data.myRequest ? "La solicitud no se aceptó. Puedes enviarla de nuevo." : "¿Gestionas un colegio o una empresa? Pide una cuenta de organización: podrás crear grupos de ordenadores e invitar a profesores o responsables."}</p>
@@ -86,7 +90,7 @@ export function CenterCard({ data }: { data: Data }) {
                   {(["company", "center"] as const).map((k) => <button type="button" key={k} aria-pressed={kind === k} className={kind === k ? "active" : ""} onClick={() => setKind(k)}>{TERMS[k].org}</button>)}
                 </div>
                 <label>Nombre {kind === "company" ? "de la empresa" : "del centro"}<input name="name" maxLength={80} required /></label>
-                <p className="muted small">Al aceptarla, el propietario de la plataforma podrá ver tus ordenadores (solo verlos) para darte soporte.</p>
+                <p className="muted small">Al aceptarla, el propietario de la plataforma podrá ver tus ordenadores y, para darte soporte, entrar a controlarlos: te llegará un aviso y quedará en tu registro.</p>
                 <button className="btn primary" disabled={busy}>Solicitar cuenta de {kind === "company" ? "empresa" : "centro"}</button>
               </form>
             </>
@@ -111,6 +115,7 @@ export function CenterCard({ data }: { data: Data }) {
             </ul>
           )}
           <button className="btn primary" disabled={busy} onClick={() => { setInvite(null); setInviting({ all: false, ids: new Set() }); }}>Invitar {t.member}</button>
+          <button className="btn danger-outline" disabled={busy} onClick={() => setRemove({ id: "quit", text: `¿Dejar de ser ${t.org.toLowerCase()}?` })}>Dejar de ser {t.org.toLowerCase()}</button>
         </>
       )}
       {err && <p className="notice bad">{err}</p>}
@@ -146,8 +151,10 @@ export function CenterCard({ data }: { data: Data }) {
       )}
       {remove && (
         <Sheet title={remove.text} onClose={() => setRemove(null)}>
-          <p className="muted">Dejará de ver los ordenadores y las alertas de la organización.</p>
-          <button className="btn danger-fill" disabled={busy} onClick={() => (remove.id ? drop(remove.id) : leave())}>Aceptar</button>
+          <p className="muted">{remove.id !== "quit" ? "Dejará de ver los ordenadores y las alertas de la organización."
+            : approved ? `Tu cuenta vuelve a ser personal. Se quitan todos los ${t.members.toLowerCase()} (dejan de ver tus ordenadores) y las invitaciones pendientes. Tus ordenadores y ${t.groups.toLowerCase()} se quedan. Para volver a ser ${t.org.toLowerCase()} habrá que pedirlo otra vez.`
+            : "Tu cuenta sigue siendo personal. Puedes volver a pedirlo cuando quieras."}</p>
+          <button className="btn danger-fill" disabled={busy} onClick={() => (remove.id === "quit" ? quit() : remove.id ? drop(remove.id) : leave())}>Aceptar</button>
           <button className="btn" onClick={() => setRemove(null)}>Cancelar</button>
         </Sheet>
       )}
@@ -247,8 +254,14 @@ function TestMode({ data }: { data: Data }) {
 type Overview = { center: string; groups: { id: string; name: string }[]; devices: { id: string; name: string; group_id: string | null; online: boolean; last_seen_at: string | null }[] };
 
 /** Owner-only, read-only: the PCs of an approved organization, by group. */
-export function CenterView({ id, go }: { id: string; go: (p: string) => void }) {
+export function CenterView({ id, go, reload }: { id: string; go: (p: string) => void; reload: () => void }) {
   const [o, setO] = useState<Overview | null>(null), [err, setErr] = useState("");
+  const [ask, setAsk] = useState(false), [busy, setBusy] = useState(false);
+  async function enter() {
+    setBusy(true); setErr("");
+    try { await api(`/api/center/support/${id}`, { method: "POST" }); reload(); go("/"); } catch (e) { setErr(errText((e as Error).message)); setAsk(false); }
+    setBusy(false);
+  }
   useEffect(() => { api<Overview>(`/api/center/overview/${id}`).then(setO).catch((e) => setErr(errText((e as Error).message))); }, [id]);
   const rooms = o ? [...o.groups, { id: "", name: "Sin grupo" }].map((g) => ({ ...g, pcs: o.devices.filter((d) => (d.group_id ?? "") === g.id) })).filter((g) => g.pcs.length) : [];
   return (
@@ -268,7 +281,16 @@ export function CenterView({ id, go }: { id: string; go: (p: string) => void }) 
         </details>
       ))}
       {o && !o.devices.length && <p className="muted center-text">Aún no tiene ordenadores.</p>}
+      {o && <button className="btn primary" onClick={() => setAsk(true)}>Entrar y controlar</button>}
       <button className="btn" onClick={() => go("/admin")}>Volver</button>
+      {ask && o && (
+        <Sheet title={`¿Entrar en ${o.center}?`} onClose={() => setAsk(false)}>
+          <p className="muted">Podrás controlar sus {o.devices.length} ordenadores, grupos y ajustes como su administrador. Entras como «Soporte PC CONTROL»:
+            le llega un aviso, te ve en su lista de miembros y lo que hagas queda en su registro. Mientras estés dentro no ves tus propios ordenadores; sal desde el aviso de arriba.</p>
+          <button className="btn primary" disabled={busy} onClick={enter}>{busy ? <span className="spinner" /> : "Entrar"}</button>
+          <button className="btn" onClick={() => setAsk(false)}>Cancelar</button>
+        </Sheet>
+      )}
     </>
   );
 }

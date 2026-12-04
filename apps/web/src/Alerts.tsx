@@ -105,7 +105,7 @@ export function Alerts({ data, go }: { data: Data; go: (p: string) => void }) {
 type Entry = { id: string; at: string; who: string | null; device: string | null; text: string };
 const EVENTS: Record<string, string> = {
   LIVE_VIEW: "vio la pantalla en directo", PARENTAL_SETTINGS: "cambió los ajustes de control", TEACHER_ROOMS: "cambió los grupos de un miembro",
-  DEVICE_PAIRED: "vinculó un ordenador", DEVICE_UNLINKED: "desvinculó un ordenador",
+  DEVICE_PAIRED: "vinculó un ordenador", SUPPORT_ENTERED: "entró como soporte de PC CONTROL", DEVICE_UNLINKED: "desvinculó un ordenador",
 };
 
 /** Who did what (owner only: activity_logs and the actor of each order are readable just by the account). */

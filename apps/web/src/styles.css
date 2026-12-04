@@ -624,3 +624,4 @@ ul.card.apps-list { padding: 4px 16px; }
   .dtable .dcell b { text-align: left; }
 }
 @media (min-width: 1600px) { .dash-grid { grid-template-columns: minmax(0, 1fr) 400px; } }
+.support-bar { display: flex; align-items: center; gap: 12px; margin-bottom: var(--s4); border: 1px solid var(--amber); }
