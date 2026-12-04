@@ -71,6 +71,22 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
         }
     }
 
+    /// <summary>Someone stopped the service with the PC on: tell the server while the link is still up (it alerts if it stays stopped).</summary>
+    public override async Task StopAsync(CancellationToken ct)
+    {
+        if (StopWatcher.StoppedByHand && _live is { State: WebSocketState.Open } ws)
+        {
+            try
+            {
+                using var t = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                t.CancelAfter(TimeSpan.FromSeconds(3));
+                await SendAsync(ws, Envelope("EVENT", null, new JsonObject { ["kind"] = "AGENT_STOPPED" }), t.Token);
+            }
+            catch (Exception ex) { log.LogWarning("Could not report the stop: {Message}", ex.Message); }
+        }
+        await base.StopAsync(ct);
+    }
+
     /// <returns>true when the server revoked this device (close code 4001).</returns>
     async Task<bool> RunConnectionAsync(ECDsa key, CancellationToken stop)
     {

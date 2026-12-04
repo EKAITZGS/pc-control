@@ -124,6 +124,7 @@ export class DeviceHub extends DurableObject<PushEnv> {
     sql.exec("INSERT INTO nonces (nonce, ts) VALUES (?, ?)", nonce, now);
     await this.ctx.storage.delete("policy"); // the new connection gets the policy on its first ACTIVITY
     await this.ctx.storage.delete("offlineSince");
+    await this.ctx.storage.delete("stoppedByHand"); // came back in time (restart, update): no alert
 
     await this.ctx.storage.put("deviceId", deviceId);
     for (const old of this.ctx.getWebSockets("agent")) old.close(4000, "REPLACED"); // never two live connections
@@ -193,6 +194,8 @@ export class DeviceHub extends DurableObject<PushEnv> {
       const st = await this.settings(deviceId);
       if (!st) return;
       const name = st.devices?.name ?? "el PC";
+      // Someone stopped the service with the PC on; the alarm alerts if it is still off 3 min later.
+      if (msg.payload.kind === "AGENT_STOPPED") await this.ctx.storage.put("stoppedByHand", true);
       if (msg.payload.kind === "UNLOCK_ATTEMPT" && st.notify_unlock_attempt)
         await notify(this.env, st.user_id, deviceId, "Intento de desbloqueo", `Han intentado desbloquear ${name} mientras estaba bloqueado.`);
       if (msg.payload.kind === "GAME_BLOCKED") {
@@ -267,7 +270,11 @@ export class DeviceHub extends DurableObject<PushEnv> {
       if (Date.now() - off >= 3 * 60_000 - 1000) {
         await this.ctx.storage.delete("offlineSince");
         const st = await this.settings(deviceId);
-        if (st?.notify_power_off) await notify(this.env, st.user_id, deviceId, "PC apagado", `${st.devices?.name ?? "El PC"} se ha apagado o se ha quedado sin conexión.`);
+        if (await this.ctx.storage.get("stoppedByHand")) { // always on: nobody should switch it off unnoticed
+          await this.ctx.storage.delete("stoppedByHand");
+          if (st) await notify(this.env, st.user_id, deviceId, "PC CONTROL desactivado",
+            `Han parado PC CONTROL en ${st.devices?.name ?? "el PC"} con el PC encendido. Mientras siga parado no se aplican bloqueos ni horarios.`);
+        } else if (st?.notify_power_off) await notify(this.env, st.user_id, deviceId, "PC apagado", `${st.devices?.name ?? "El PC"} se ha apagado o se ha quedado sin conexión.`);
       } else await this.ctx.storage.setAlarm(off + 3 * 60_000);
     }
     const now = new Date().toISOString();

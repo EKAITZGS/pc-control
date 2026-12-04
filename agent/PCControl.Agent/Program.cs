@@ -90,6 +90,7 @@ switch (args.FirstOrDefault()?.ToLowerInvariant() ?? (WindowsServiceHelpers.IsWi
     case "run":
         var builder = Host.CreateApplicationBuilder(args.Skip(1).ToArray());
         builder.Services.AddWindowsService(o => o.ServiceName = ServiceName); // no-op when run from a console
+        if (WindowsServiceHelpers.IsWindowsService()) builder.Services.AddSingleton<Microsoft.Extensions.Hosting.IHostLifetime, StopWatcher>(); // tells a manual stop from a shutdown
         builder.Services.AddHostedService<AgentWorker>();
         await builder.Build().RunAsync();
         return 0;
