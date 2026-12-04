@@ -154,6 +154,11 @@ async function tickle(env: PushEnv, endpoint: string): Promise<number> {
   return res.status;
 }
 
+/** Alerts that still reach a device set to "only important" (the test alert too, so the button proves it works). */
+export const IMPORTANT_ALERTS = ["PC CONTROL desactivado", "Intento de desbloqueo", "PC apagado", "Avisos activados"];
+export const PUSH_LEVELS = ["all", "important", "none"] as const;
+export const pushWanted = (level: string, title: string) => level === "all" || (level === "important" && IMPORTANT_ALERTS.includes(title));
+
 /** Stores the notification (history in the app) and wakes every enabled phone of the account and its teachers
  *  (or only `onlyUser`'s, for the test alert). */
 export async function notify(env: PushEnv, userId: string, deviceId: string | null, title: string, body: string, onlyUser?: string) {
@@ -172,8 +177,8 @@ export async function notify(env: PushEnv, userId: string, deviceId: string | nu
     else console.error("center members query failed", m.status);
   }
   // shortcut: one request per phone; past ~40 phones in a center the free Workers plan cuts them off, then batch with a queue.
-  const subs = await db(env, `push_subscriptions?user_id=in.(${to})&select=id,endpoint`);
-  for (const s of subs.ok ? ((await subs.json()) as { id: string; endpoint: string }[]) : []) {
+  const subs = await db(env, `push_subscriptions?user_id=in.(${to})&select=id,endpoint,level`);
+  for (const s of subs.ok ? ((await subs.json()) as { id: string; endpoint: string; level: string }[]).filter((x) => pushWanted(x.level, title)) : []) {
     const status = await tickle(env, s.endpoint).catch(() => 0);
     if (status === 404 || status === 410) await db(env, `push_subscriptions?id=eq.${s.id}`, { method: "DELETE" }); // phone unsubscribed
   }

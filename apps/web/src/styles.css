@@ -432,6 +432,21 @@ ul.card.apps-list { padding: 4px 16px; }
 .activity-list li:last-child { border-bottom: 0; }
 .erase-row { display: flex; flex-wrap: wrap; gap: 8px; justify-content: flex-end; margin: 4px 0 12px; }
 .fold > .erase-row { margin-bottom: 0; }
+.push-level { display: flex; width: fit-content; margin: 0 0 12px; }
+.watch-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.watch-actions .btn { display: inline-flex; align-items: center; gap: 6px; }
+.watch-stats { display: flex; flex-wrap: wrap; gap: 8px 20px; margin-bottom: var(--s4); color: var(--muted); font-size: 14px; }
+.watch-stats b { color: var(--text); font-size: 20px; margin-right: 4px; }
+.watch-stats .warn b { color: var(--amber); }
+.watch-groups { display: grid; gap: var(--s4); min-width: 0; }
+.watch-tiles { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.watch-tile { position: relative; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 2px 8px; width: 100%; padding: 10px 12px; border-radius: var(--r-sm);
+  border: 1px solid var(--border); background: var(--panel); text-align: left; color: var(--text); }
+.watch-tile strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }
+.watch-tile small { grid-column: 2; font-size: 12px; }
+.watch-tile:not(.on) { opacity: .65; }
+.watch-tile.hot { border-color: var(--amber); box-shadow: 0 0 0 1px var(--amber) inset; opacity: 1; }
+.watch-bell { position: absolute; top: 8px; right: 8px; color: var(--amber); }
 
 /* ---------- pairing ---------- */
 .pair { padding: 20px; }

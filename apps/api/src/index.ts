@@ -4,7 +4,7 @@ import { DeviceHub } from "./device-hub";
 import { groupRoute } from "./groups";
 import { claimPairRequest, createPairRequest, pollPairRequest } from "./pair-request";
 import { accountOf, adminOnly, audit, canAccessDevice, centerRoute } from "./center";
-import { lockPatch, notify, parseSettingsPatch, PUSH_HOSTS, type PushEnv } from "./parental";
+import { IMPORTANT_ALERTS, lockPatch, notify, parseSettingsPatch, PUSH_HOSTS, PUSH_LEVELS, type PushEnv } from "./parental";
 import { isTimeZone, nextWeeklyRun } from "./schedule";
 import { db, patch, type SupabaseEnv } from "./supabase";
 
@@ -118,10 +118,12 @@ async function route(req: Request, env: Env): Promise<Response> {
     if (!(await env.AGENT_LIMITER.limit({ key: `push:${ip}` })).success) return err(429, "RATE_LIMITED");
     const id = new URL(req.url).searchParams.get("id") ?? "";
     if (!/^[0-9a-f]{32}$/.test(id)) return err(400, "INVALID_REQUEST");
-    const sres = await db(env, `push_subscriptions?id=eq.${id}&select=user_id,last_seen_at`);
-    const [sub] = sres.ok ? ((await sres.json()) as { user_id: string; last_seen_at: string }[]) : [];
+    const sres = await db(env, `push_subscriptions?id=eq.${id}&select=user_id,last_seen_at,level`);
+    const [sub] = sres.ok ? ((await sres.json()) as { user_id: string; last_seen_at: string; level: string }[]) : [];
     if (!sub) return Response.json({});
-    const nres = await db(env, `notifications?user_id=eq.${await accountOf(env, sub.user_id)}&created_at=gt.${encodeURIComponent(sub.last_seen_at)}&select=title,body,created_at&order=created_at.asc&limit=1`);
+    // A device set to "only important" skips the rest, or it would show an older unimportant one instead.
+    const only = sub.level === "important" ? `&title=in.(${encodeURIComponent(IMPORTANT_ALERTS.map((t) => `"${t}"`).join(","))})` : "";
+    const nres = await db(env, `notifications?user_id=eq.${await accountOf(env, sub.user_id)}&created_at=gt.${encodeURIComponent(sub.last_seen_at)}${only}&select=title,body,created_at&order=created_at.asc&limit=1`);
     const [n] = nres.ok ? ((await nres.json()) as { title: string; body: string; created_at: string }[]) : [];
     if (!n) return Response.json({});
     await db(env, `push_subscriptions?id=eq.${id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ last_seen_at: n.created_at }) });
@@ -179,13 +181,14 @@ async function route(req: Request, env: Env): Promise<Response> {
   }
 
   if (pathname === "/api/push/subscribe" && req.method === "POST") {
-    const endpoint = ((await req.json().catch(() => null)) as { endpoint?: unknown } | null)?.endpoint;
+    const b = (await req.json().catch(() => null)) as { endpoint?: unknown; level?: unknown } | null, endpoint = b?.endpoint, level = b?.level ?? "all";
+    if (!PUSH_LEVELS.includes(level as (typeof PUSH_LEVELS)[number])) return err(400, "INVALID_REQUEST");
     let host = "";
     try { host = typeof endpoint === "string" && endpoint.length <= 1024 && endpoint.startsWith("https://") ? new URL(endpoint).hostname : ""; } catch { /* invalid */ }
     if (!PUSH_HOSTS.test(host)) return err(400, "INVALID_REQUEST");
     const id = (await sha256Hex(endpoint as string)).slice(0, 32);
     const res = await db(env, "push_subscriptions?on_conflict=id", { method: "POST", headers: { Prefer: "resolution=merge-duplicates,return=minimal" },
-      body: JSON.stringify({ id, user_id: me, endpoint, last_seen_at: new Date().toISOString() }) });
+      body: JSON.stringify({ id, user_id: me, endpoint, level, last_seen_at: new Date().toISOString() }) });
     if (!res.ok) throw new Error(`push subscribe failed: ${res.status} ${await res.text()}`);
     return Response.json({ id }, { status: 201 });
   }

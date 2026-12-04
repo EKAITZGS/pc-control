@@ -361,28 +361,45 @@ function Row({ icon, title, sub, children }: { icon: ReactNode; title: string; s
   return <div className="setting-row"><span className="accent">{icon}</span><span className="grow"><strong>{title}</strong><small className="muted">{sub}</small></span>{children}</div>;
 }
 
-/** Turns on notifications on this phone (needs the app on the home screen on iPhone). */
+export type PushLevel = "all" | "important" | "none";
+const LEVELS: [PushLevel, string][] = [["all", "Todos"], ["important", "Solo importantes"], ["none", "Ninguno"]];
+/** What this browser asked for; the server keeps the real value, this only remembers the choice on screen. */
+export const pushLevel = (): PushLevel => (localStorage.getItem("pushLevel") as PushLevel | null) ?? "all";
+
+/** Turns on notifications on this device (needs the app on the home screen on iPhone) and picks which ones it gets. */
 export function PushSetup() {
   const supported = "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
   const [state, setState] = useState<"idle" | "busy" | "on" | "error">(supported && Notification.permission === "granted" ? "on" : "idle");
-  const [msg, setMsg] = useState("");
-  async function enable() {
+  const [msg, setMsg] = useState(""), [level, setLevel] = useState(pushLevel);
+  async function enable(next: PushLevel = level) {
     setState("busy"); setMsg("");
     try {
-      if ((await Notification.requestPermission()) !== "granted") throw new Error("Has rechazado los avisos. Actívalos en los ajustes del móvil.");
+      if ((await Notification.requestPermission()) !== "granted") throw new Error("Has rechazado los avisos. Actívalos en los ajustes del navegador o del móvil.");
       const reg = await navigator.serviceWorker.ready;
       const key = Uint8Array.from(atob(VAPID_PUBLIC_KEY.replace(/-/g, "+").replace(/_/g, "/")), (c) => c.charCodeAt(0));
       const sub = (await reg.pushManager.getSubscription()) ?? (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key }));
-      await api("/api/push/subscribe", { method: "POST", body: JSON.stringify({ endpoint: sub.endpoint }) });
-      await api("/api/push/test", { method: "POST" });
-      setState("on"); setMsg("Listo: te acaba de llegar un aviso de prueba.");
+      await api("/api/push/subscribe", { method: "POST", body: JSON.stringify({ endpoint: sub.endpoint, level: next }) });
+      localStorage.setItem("pushLevel", next); setLevel(next);
+      if (next !== "none") await api("/api/push/test", { method: "POST" });
+      setState("on");
+      setMsg(next === "none" ? "Aquí no llegará ningún aviso. Los verás igual en Alertas." : "Listo: te acaba de llegar un aviso de prueba.");
     } catch (e) { setState("error"); setMsg(errText((e as Error).message)); }
   }
-  if (!supported) return <Row icon={<Bell size={22} />} title="Avisos en este móvil"
+  const title = "Avisos en este dispositivo";
+  if (!supported) return <Row icon={<Bell size={22} />} title={title}
     sub="En iPhone, primero añade PC CONTROL a la pantalla de inicio (Compartir → Añadir a inicio) y ábrela desde ahí." />;
+  const sub = msg || (state !== "on" ? "Para recibir aquí los avisos." : level === "important"
+    ? "Solo lo importante: PC CONTROL desactivado, intentos de desbloqueo y PC apagado." : level === "none" ? "Aquí no llega ninguno." : "Llegan todos.");
   return (
-    <Row icon={<Bell size={22} />} title="Avisos en este móvil" sub={msg || (state === "on" ? "Activados." : "Para recibir aquí los avisos de arriba.")}>
-      <button className="btn small" disabled={state === "busy"} onClick={enable}>{state === "busy" ? <span className="spinner" /> : state === "on" ? "Probar" : "Activar"}</button>
-    </Row>
+    <>
+      <Row icon={<Bell size={22} />} title={title} sub={sub}>
+        <button className="btn small" disabled={state === "busy"} onClick={() => enable()}>{state === "busy" ? <span className="spinner" /> : state === "on" ? "Probar" : "Activar"}</button>
+      </Row>
+      {state === "on" && (
+        <div className="segmented push-level" role="group" aria-label="Qué avisos llegan a este dispositivo">{LEVELS.map(([k, l]) => (
+          <button key={k} aria-pressed={level === k} className={level === k ? "active" : ""} disabled={level === k} onClick={() => enable(k)}>{l}</button>
+        ))}</div>
+      )}
+    </>
   );
 }

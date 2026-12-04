@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Session } from "@supabase/supabase-js";
 import {
-  Activity, Bell, CalendarClock, ChevronRight, GraduationCap, House, Monitor, MonitorPlay, ShieldCheck, User, Users, type LucideIcon,
+  Activity, Bell, CalendarClock, ChevronRight, Eye, GraduationCap, House, Monitor, MonitorPlay, ShieldCheck, User, Users, type LucideIcon,
 } from "lucide-react";
 import { api, supabase, type Terms } from "./api";
 import { Auth, NewPassword } from "./Auth";
@@ -12,6 +12,7 @@ import { LinkPc } from "./Link";
 import { AddDevice, Automations, Dashboard, DeviceDetail, Devices, Monitoring, Profile, Remote } from "./screens";
 import { Parental } from "./Parental";
 import { GroupDetail, Groups } from "./Groups";
+import { Watch } from "./Watch";
 import { Header, Logo } from "./ui";
 
 export default function App() {
@@ -58,6 +59,8 @@ function sections(r: Role, t: Terms): { title: string; items: Item[] }[] {
       { key: "monitor", label: "Monitorización", icon: Activity },
       { key: "automations", label: "Automatizaciones", icon: CalendarClock },
       { key: "alerts", label: "Alertas", icon: Bell },
+      // Organizations: one screen to leave open on the office computer instead of alerts on the phone all day.
+      ...(r.center ? [{ key: "watch", label: "Vigilancia", icon: Eye }] : []),
     ],
   }];
   if (r.centerAdmin) out.push({ title: t.org, items: [{ key: "teachers", label: t.members, icon: GraduationCap }] });
@@ -120,6 +123,7 @@ function Shell({ session }: { session: Session }) {
     case "link": screen = <LinkPc data={data} go={go} />; break;
     case "admin": screen = role.owner ? (id ? <CenterView id={id} go={go} /> : <Admin data={data} go={go} />) : <Dashboard data={data} name={name} go={go} />; break;
     case "alerts": screen = <Alerts data={data} go={go} />; break;
+    case "watch": screen = <Watch data={data} go={go} />; break;
     case "parental": screen = id ? <Parental data={data} id={id} /> : <Devices data={data} go={go} />; break;
     default: screen = <Dashboard data={data} name={name} go={go} />;
   }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computePolicy, inWindow, localParts, lockPatch, parseSettingsPatch, STUDY_BLOCK, type Settings } from "../src/parental";
+import { computePolicy, inWindow, localParts, lockPatch, parseSettingsPatch, pushWanted, STUDY_BLOCK, type Settings } from "../src/parental";
 
 describe("lockPatch", () => {
   const BOSS = "boss", AI_LEAD = "ai-lead", SECRETARY = "secretary";
@@ -135,5 +135,15 @@ describe("websites", () => {
       expect(parseSettingsPatch({ web_block: [bad] }), bad).toEqual({ error: "INVALID_WEBSITE" });
     expect(parseSettingsPatch({ web_mode: "ALL" })).toEqual({ error: "INVALID_REQUEST" });
     expect(parseSettingsPatch({ web_allow: Array.from({ length: 101 }, (_, i) => `s${i}.com`) })).toEqual({ error: "INVALID_WEBSITE" });
+  });
+});
+
+describe("pushWanted", () => {
+  it("each device gets all, only the important or no alerts", () => {
+    expect(pushWanted("all", "Juego cerrado")).toBe(true);
+    expect(pushWanted("important", "Juego cerrado")).toBe(false);
+    expect(pushWanted("important", "PC CONTROL desactivado")).toBe(true);
+    expect(pushWanted("important", "Avisos activados")).toBe(true);
+    expect(pushWanted("none", "PC CONTROL desactivado")).toBe(false);
   });
 });
