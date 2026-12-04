@@ -93,6 +93,17 @@ describe("computePolicy", () => {
     expect(study.web_block).not.toContain("google.com");
     expect(computePolicy(base, 600, 0)).toMatchObject({ web_mode: null });
   });
+  it("blocked games also block game websites, but not the parent's list nor other sites", () => {
+    for (const s of [{ games_blocked: true }, { games_from: "17:00", games_to: "20:00" }]) {
+      const p = computePolicy({ ...base, ...s, web_block: ["ejemplo.com"] }, 12 * 60, 0);
+      expect(p.web_mode).toBe("BLOCK");
+      expect(p.web_block).toEqual(expect.arrayContaining(["poki.com", "roblox.com", "crazygames.com"]));
+      expect(p.web_block).not.toContain("youtube.com");
+      expect(p.web_block).not.toContain("ejemplo.com");
+    }
+    expect(computePolicy({ ...base, games_from: "17:00", games_to: "20:00" }, 18 * 60, 0).web_mode).toBe(null); // game time: open
+    expect(computePolicy({ ...base, games_blocked: true, web_allow: ["minecraft.net"] }, 600, 0).web_block).not.toContain("minecraft.net");
+  });
   it("allowed sites are exceptions: open even in study/work mode", () => {
     const p = computePolicy({ ...base, web_mode: "STUDY", web_allow: ["youtube.com"] }, 600, 0);
     expect(p.web_block).not.toContain("youtube.com");

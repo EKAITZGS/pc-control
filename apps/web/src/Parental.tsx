@@ -146,9 +146,9 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
               ? { title: `¿Activar el ${workName.toLowerCase()}?`, text: "Se cierran los juegos (Epic, Steam…) y se bloquean webs de juegos, redes sociales, vídeo y streaming. Sigue activo todo el día hasta que lo quites. Las webs permitidas se pueden abrir siempre.", patch: { web_mode: "STUDY", study_from: null, study_to: null }, danger: true, ok: "Activar" }
               : { title: `¿Quitar el ${workName.toLowerCase()}?`, text: "Se podrán abrir juegos y cualquier web otra vez.", patch: { web_mode: null, study_from: null, study_to: null } })} />
           </Row>
-          <Row icon={<Ban size={22} />} title="Bloquear juegos" sub={s.games_blocked ? "Cualquier juego se cierra al abrirlo; las webs no cambian" : "Solo los juegos, sin tocar las webs"}>
+          <Row icon={<Ban size={22} />} title="Bloquear juegos" sub={s.games_blocked ? "Se cierran los juegos y no abren las webs de juegos" : "Juegos instalados y webs de juegos (Poki, Roblox…)"}>
             <Toggle on={s.games_blocked} label="Bloquear juegos" onChange={(on) => ask(on
-              ? { title: "¿Bloquear los juegos?", text: "Si alguien abre un juego, se cerrará solo y te llegará un aviso.", patch: { games_blocked: true }, danger: true, ok: "Bloquear juegos" }
+              ? { title: "¿Bloquear los juegos?", text: "Si alguien abre un juego, se cerrará solo y te llegará un aviso. Las webs de juegos (Poki, Roblox, CrazyGames…) tampoco se abrirán.", patch: { games_blocked: true }, danger: true, ok: "Bloquear juegos" }
               : { title: "¿Permitir los juegos?", text: "Se podrán abrir juegos otra vez.", patch: { games_blocked: false } })} />
           </Row>
           {!studyOn && <Row icon={<Globe size={22} />} title="Bloquear webs de la lista" sub={s.web_mode === "BLOCK" ? "Las webs de la lista no se abren" : "Solo las webs que pongas abajo"}>
@@ -211,9 +211,9 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
       {/* Rules */}
       <h2 className="section-title">Juegos</h2>
       <div className="card settings-list">
-        <Row icon={<Ban size={22} />} title="Bloquear juegos" sub={s.games_blocked ? "Puede usar el PC, pero cualquier juego se cierra al abrirlo" : "Los juegos se pueden abrir"}>
+        <Row icon={<Ban size={22} />} title="Bloquear juegos" sub={s.games_blocked ? "Puede usar el PC, pero los juegos y las webs de juegos se cierran" : "Los juegos se pueden abrir"}>
           <Toggle on={s.games_blocked} label="Bloquear juegos" onChange={(on) => ask(on
-            ? { title: "¿Bloquear los juegos?", text: "Podrá usar el PC para todo lo demás. Si abre un juego, se cerrará solo y te llegará un aviso.", patch: { games_blocked: true }, danger: true, ok: "Bloquear juegos" }
+            ? { title: "¿Bloquear los juegos?", text: "Podrá usar el PC para todo lo demás. Si abre un juego, se cerrará solo y te llegará un aviso. Las webs de juegos (Poki, Roblox, CrazyGames…) tampoco se abrirán.", patch: { games_blocked: true }, danger: true, ok: "Bloquear juegos" }
             : { title: "¿Permitir los juegos?", text: "Se podrán abrir juegos otra vez (respetando el horario y el límite, si los hay).", patch: { games_blocked: false } })} />
         </Row>
         <Row icon={<Clock size={22} />} title="Horario de juegos" sub={s.games_from ? `Solo se puede jugar de ${t5(s.games_from)} a ${t5(s.games_to)}` : "Sin horario: puede jugar a cualquier hora"}>

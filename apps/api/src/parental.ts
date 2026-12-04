@@ -105,10 +105,21 @@ export function computePolicy(s: Settings, minute: number, gameMinutesToday: num
     // Study mode (by hand or during study hours) = the parent's list plus well-known game and entertainment sites;
     // everything else stays open.
     // Allowed sites are exceptions the administrator added: they stay open even if a list or study/work mode blocks them.
-    web_mode: study || s.web_mode ? "BLOCK" : null,
-    web_block: (study ? [...new Set([...(s.web_block ?? []), ...STUDY_BLOCK])] : s.web_block ?? []).filter((d) => !(s.web_allow ?? []).includes(d)),
+    // Blocked games also means game websites (Poki, Roblox…): otherwise they just play in the browser.
+    web_mode: study || s.web_mode || games_reason ? "BLOCK" : null,
+    web_block: [...new Set([...(study || s.web_mode ? s.web_block ?? [] : []), ...(study ? STUDY_BLOCK : []), ...(games_reason ? GAME_SITES : [])])]
+      .filter((d) => !(s.web_allow ?? []).includes(d)),
     web_allow: [] };
 }
+
+/** Game websites and stores, blocked whenever games are (domains cover their subdomains). */
+export const GAME_SITES = [
+  "roblox.com", "minecraft.net", "fortnite.com", "epicgames.com", "steampowered.com", "steamcommunity.com", "ea.com", "xbox.com",
+  "playstation.com", "nintendo.com", "battle.net", "riotgames.com", "leagueoflegends.com", "playvalorant.com", "gog.com", "itch.io",
+  "poki.com", "poki.es", "friv.com", "miniclip.com", "crazygames.com", "y8.com", "coolmathgames.com", "kizi.com", "silvergames.com",
+  "kongregate.com", "armorgames.com", "newgrounds.com", "addictinggames.com", "agar.io", "slither.io", "krunker.io", "minijuegos.com",
+  "juegos.com", "juegosjuegos.com", "isladejuegos.com", "1001juegos.com", "juegosfriv2017.com", "gamedistribution.com", "now.gg",
+];
 
 /** Well-known game and entertainment sites blocked in study mode (domains cover their subdomains). */
 export const STUDY_BLOCK = [
@@ -117,12 +128,7 @@ export const STUDY_BLOCK = [
   "snapchat.com", "pinterest.com", "threads.net", "bsky.app", "discord.com", "discord.gg", "web.whatsapp.com", "web.telegram.org",
   "netflix.com", "disneyplus.com", "primevideo.com", "max.com", "hbomax.com", "crunchyroll.com", "pluto.tv", "dailymotion.com",
   "atresplayer.com", "mitele.es", "rtve.es", "9gag.com", "spotify.com", "soundcloud.com",
-  // games and game stores
-  "roblox.com", "minecraft.net", "fortnite.com", "epicgames.com", "steampowered.com", "steamcommunity.com", "ea.com", "xbox.com",
-  "playstation.com", "nintendo.com", "battle.net", "riotgames.com", "leagueoflegends.com", "playvalorant.com", "gog.com", "itch.io",
-  "poki.com", "poki.es", "friv.com", "miniclip.com", "crazygames.com", "y8.com", "coolmathgames.com", "kizi.com", "silvergames.com",
-  "kongregate.com", "armorgames.com", "newgrounds.com", "addictinggames.com", "agar.io", "slither.io", "krunker.io", "minijuegos.com",
-  "juegos.com", "juegosjuegos.com", "isladejuegos.com", "1001juegos.com", "juegosfriv2017.com", "gamedistribution.com", "now.gg",
+  ...GAME_SITES,
 ];
 
 // ---------- notifications ----------
