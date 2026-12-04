@@ -281,8 +281,10 @@ export function CenterView({ id, go, reload }: { id: string; go: (p: string) => 
         </details>
       ))}
       {o && !o.devices.length && <p className="muted center-text">Aún no tiene ordenadores.</p>}
-      {o && <button className="btn primary" onClick={() => setAsk(true)}>Entrar y controlar</button>}
-      <button className="btn" onClick={() => go("/admin")}>Volver</button>
+      <div className="btn-col">
+        {o && <button className="btn primary" onClick={() => setAsk(true)}>Entrar y controlar</button>}
+        <button className="btn" onClick={() => go("/admin")}>Volver</button>
+      </div>
       {ask && o && (
         <Sheet title={`¿Entrar en ${o.center}?`} onClose={() => setAsk(false)}>
           <p className="muted">Podrás controlar sus {o.devices.length} ordenadores, grupos y ajustes como su administrador. Entras como «Soporte PC CONTROL»:

@@ -109,6 +109,7 @@ input[type="checkbox"] { min-height: 0; -webkit-appearance: auto; appearance: au
 .panel-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--s3); margin-bottom: var(--s3); }
 .panel-head p { margin-top: 2px; }
 .stack { display: grid; gap: var(--s4); align-content: start; min-width: 0; }
+.btn-col { display: grid; gap: 10px; margin-top: var(--s4); }
 .section-title { margin: 26px 0 12px; }
 .section-title + .muted.small { margin-bottom: 12px; }
 
