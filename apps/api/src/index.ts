@@ -138,6 +138,21 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (userId !== me && adminOnly(req.method, pathname)) return err(403, "ADMIN_ONLY");
   if (pathname.startsWith("/api/center/")) return centerRoute(req, env, me, userId);
 
+  if (pathname === "/api/notifications" && req.method === "DELETE") {
+    const res = await db(env, `notifications?user_id=eq.${userId}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+    if (!res.ok) throw new Error(`alerts delete failed: ${res.status} ${await res.text()}`);
+    return new Response(null, { status: 204 });
+  }
+  // Clears the activity log: its own rows, and who sent each order (the orders stay, for status and counts).
+  if (pathname === "/api/activity" && req.method === "DELETE") {
+    const [a, c] = await Promise.all([
+      db(env, `activity_logs?user_id=eq.${userId}`, { method: "DELETE", headers: { Prefer: "return=minimal" } }),
+      db(env, `commands?user_id=eq.${userId}&actor_id=not.is.null`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ actor_id: null }) }),
+    ]);
+    if (!a.ok || !c.ok) throw new Error(`activity delete failed: ${a.status} ${c.status}`);
+    return new Response(null, { status: 204 });
+  }
+
   if (pathname === "/api/pair-requests/claim" && req.method === "POST")
     return claimPairRequest(env, userId, (await req.json().catch(() => null)) as { r?: unknown; group_id?: unknown } | null);
 

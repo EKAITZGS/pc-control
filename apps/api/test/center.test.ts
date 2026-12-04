@@ -22,7 +22,7 @@ describe("center", () => {
   });
   it("teachers cannot pair, unlink, manage groups or invite", () => {
     for (const [m, p] of [["POST", "/api/pairing-codes"], ["POST", "/api/pair-requests/claim"], ["DELETE", `/api/devices/${U}`], ["POST", "/api/groups"], ["DELETE", `/api/groups/${U}`],
-      ["POST", `/api/groups/${U}/devices`], ["POST", `/api/groups/${U}/pairing-code`], ["POST", "/api/center/invite"]])
+      ["POST", `/api/groups/${U}/devices`], ["POST", `/api/groups/${U}/pairing-code`], ["POST", "/api/center/invite"], ["DELETE", "/api/notifications"], ["DELETE", "/api/activity"]])
       expect(adminOnly(m, p), p).toBe(true);
     for (const [m, p] of [["POST", `/api/devices/${U}/commands`], ["PATCH", `/api/devices/${U}/settings`], ["POST", `/api/groups/${U}/commands`],
       ["PATCH", `/api/groups/${U}/settings`], ["POST", "/api/schedules"], ["POST", "/api/center/join"], ["DELETE", `/api/center/members/${T}`]])
