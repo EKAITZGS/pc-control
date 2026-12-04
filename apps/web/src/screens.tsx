@@ -34,7 +34,7 @@ export function Dashboard({ data, name, go }: { data: Data; name: string; go: (p
   const online = data.devices.filter((d) => data.status[d.id]?.online).length;
   const attention = data.devices.map((d) => ({ d, list: issues(data.status[d.id]) })).filter((x) => x.list.length);
   const seen = lastSeenAlert(), unread = data.notes.filter((x) => x.id > seen).length;
-  const isCenterAdmin = !data.center && (data.myRequest?.status === "approved" || data.groups.length > 0);
+  const isCenterAdmin = !data.center && data.myRequest?.status === "approved";
   const loose = data.devices.filter((d) => !d.group_id);
   return (
     <>

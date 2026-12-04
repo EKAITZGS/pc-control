@@ -41,19 +41,20 @@ export default function App() {
 }
 
 type Item = { key: string; label: string; short?: string; icon: LucideIcon };
-type Role = { center: boolean; centerAdmin: boolean; owner: boolean };
+type Role = { center: boolean; centerAdmin: boolean; owner: boolean; groups: boolean };
 
 /** What this account can use, from real data: teachers and center admins see classrooms; only the platform owner sees Administration. */
 function roleOf(data: Data): Role {
-  const centerAdmin = !data.center && (data.myRequest?.status === "approved" || data.groups.length > 0);
-  return { center: !!data.center || centerAdmin, centerAdmin, owner: data.pending !== null };
+  // Only an approved organization has members; an account that stopped being one keeps its groups, nothing more.
+  const centerAdmin = !data.center && data.myRequest?.status === "approved", center = !!data.center || centerAdmin;
+  return { center, centerAdmin, owner: data.pending !== null, groups: center || data.groups.length > 0 };
 }
 
 function sections(r: Role, t: Terms): { title: string; items: Item[] }[] {
   const out = [{
     title: "Workspace", items: [
       { key: "", label: "Inicio", icon: House },
-      ...(r.center ? [{ key: "groups", label: t.groups, short: t.groups.length > 8 ? "Grupos" : undefined, icon: Users }] : []),
+      ...(r.groups ? [{ key: "groups", label: t.groups, short: t.groups.length > 8 ? "Grupos" : undefined, icon: Users }] : []),
       { key: "devices", label: "Equipos", icon: Monitor },
       { key: "remote", label: "Control remoto", short: "Control", icon: MonitorPlay },
       { key: "monitor", label: "Monitorización", icon: Activity },
@@ -71,7 +72,7 @@ function sections(r: Role, t: Terms): { title: string; items: Item[] }[] {
 /** Phone tab bar: five places at most, chosen by role. The rest is one tap away from Inicio. */
 function mobileKeys(r: Role) {
   if (r.center && r.owner) return ["", "groups", "devices", "admin", "profile"]; // owner in test mode keeps Administration
-  if (r.center) return ["", "groups", "devices", "alerts", "profile"];
+  if (r.groups) return ["", "groups", "devices", "alerts", "profile"];
   if (r.owner) return ["", "devices", "alerts", "admin", "profile"];
   return ["", "devices", "remote", "alerts", "profile"];
 }
