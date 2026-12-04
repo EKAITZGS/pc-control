@@ -439,7 +439,9 @@ ul.card.apps-list { padding: 4px 16px; }
 .watch-stats b { color: var(--text); font-size: 20px; margin-right: 4px; }
 .watch-stats .warn b { color: var(--amber); }
 .watch-groups { display: grid; gap: var(--s4); min-width: 0; }
-.watch-tiles { list-style: none; display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px; }
+.watch-tiles { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 8px; }
+.watch .screen-head { flex-wrap: wrap; }
+.watch .screen-head .titles { flex-basis: 260px; }
 .watch-tile { position: relative; display: grid; grid-template-columns: auto 1fr; align-items: center; gap: 2px 8px; width: 100%; padding: 10px 12px; border-radius: var(--r-sm);
   border: 1px solid var(--border); background: var(--panel); text-align: left; color: var(--text); }
 .watch-tile strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 14px; }

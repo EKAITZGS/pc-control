@@ -266,7 +266,7 @@ export function CenterView({ id, go, reload }: { id: string; go: (p: string) => 
   const rooms = o ? [...o.groups, { id: "", name: "Sin grupo" }].map((g) => ({ ...g, pcs: o.devices.filter((d) => (d.group_id ?? "") === g.id) })).filter((g) => g.pcs.length) : [];
   return (
     <>
-      <Header title={o?.center ?? "Organización"} back sub={o ? `${o.devices.length} ordenadores · solo lectura` : undefined} />
+      <Header title={o?.center ?? "Organización"} back sub={o ? `${o.devices.length} ordenadores` : undefined} />
       {err && <p className="notice bad">{err}</p>}
       {!o && !err && <p className="muted center-text">Cargando…</p>}
       {rooms.map((g) => (
