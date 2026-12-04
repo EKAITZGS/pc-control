@@ -92,8 +92,11 @@ export function Alerts({ data, go }: { data: Data; go: (p: string) => void }) {
           {d.notes.length ? <AlertList data={data} notes={d.notes} go={go} newerThan={seen} /> : <p className="muted center-text">Hoy no hay alertas.</p>}
         </details>
       ))}
-      {!data.center && data.notes.length > 0 && <div className="erase-row"><EraseButton label="Borrar todas las alertas" title="¿Borrar todas las alertas?" path="/api/notifications" done={data.reload}
-        text="Se borran las de todos los ordenadores y grupos, también para los miembros de la organización. No se pueden recuperar." /></div>}
+      {!data.center && notes.length > 0 && <div className="erase-row">{room ? (() => { const name = data.groups.find((g) => g.id === room)?.name ?? "este grupo"; return (
+        <EraseButton key={room} label={`Borrar las alertas de ${name}`} title={`¿Borrar las alertas de ${name}?`} path={`/api/notifications?group_id=${room}`} done={data.reload}
+          text={`Se borran las de los ordenadores de ${name}, también para los miembros de la organización. Las de otros grupos se quedan. No se pueden recuperar.`} />); })() : (
+        <EraseButton label="Borrar todas las alertas" title="¿Borrar todas las alertas?" path="/api/notifications" done={data.reload}
+          text="Se borran las de todos los ordenadores y grupos, también para los miembros de la organización. No se pueden recuperar." />)}</div>}
       {!data.center && <ActivityLog data={data} />}
     </>
   );

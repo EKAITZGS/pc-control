@@ -139,7 +139,18 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (pathname.startsWith("/api/center/")) return centerRoute(req, env, me, userId);
 
   if (pathname === "/api/notifications" && req.method === "DELETE") {
-    const res = await db(env, `notifications?user_id=eq.${userId}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
+    // ?group_id= erases just that classroom/sector: the alerts of the PCs in it.
+    const group = new URL(req.url).searchParams.get("group_id");
+    let only = "";
+    if (group !== null) {
+      if (!isUuid(group)) return err(400, "INVALID_REQUEST");
+      const pcs = await db(env, `devices?user_id=eq.${userId}&group_id=eq.${group}&select=id`);
+      if (!pcs.ok) throw new Error(`group devices failed: ${pcs.status}`);
+      const ids = ((await pcs.json()) as { id: string }[]).map((d) => d.id);
+      if (!ids.length) return new Response(null, { status: 204 });
+      only = `&device_id=in.(${ids.join(",")})`;
+    }
+    const res = await db(env, `notifications?user_id=eq.${userId}${only}`, { method: "DELETE", headers: { Prefer: "return=minimal" } });
     if (!res.ok) throw new Error(`alerts delete failed: ${res.status} ${await res.text()}`);
     return new Response(null, { status: 204 });
   }
