@@ -8,6 +8,8 @@ import { db, patch } from "./supabase";
 const OPEN = "status=in.(PENDING,SENT,RECEIVED,EXECUTING)";
 
 /** One instance per device (idFromName(device_id)). Holds the agent's WebSocket via the Hibernation API. */
+const DEAD_AFTER_MS = 2 * 60_000;
+
 export class DeviceHub extends DurableObject<PushEnv> {
   constructor(ctx: DurableObjectState, env: PushEnv) {
     super(ctx, env);
@@ -131,8 +133,10 @@ export class DeviceHub extends DurableObject<PushEnv> {
 
     const [client, server] = Object.values(new WebSocketPair());
     this.ctx.acceptWebSocket(server, ["agent"]);
-    server.serializeAttachment({ deviceId });
+    server.serializeAttachment({ deviceId, at: now });
     await this.setOnline(deviceId, true);
+    const check = now + DEAD_AFTER_MS, cur = await this.ctx.storage.getAlarm();
+    if (cur === null || cur > check) await this.ctx.storage.setAlarm(check);
     return new Response(null, { status: 101, webSocket: client });
   }
 
@@ -265,6 +269,11 @@ export class DeviceHub extends DurableObject<PushEnv> {
   async alarm() {
     const deviceId = await this.ctx.storage.get<string>("deviceId");
     if (!deviceId) return;
+    // A PC that loses power or network never closes its socket: its heartbeats (every 30 s, answered without waking us) just stop.
+    for (const ws of this.ctx.getWebSockets("agent").filter((w) => w.readyState === WebSocket.OPEN)) {
+      const last = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? (ws.deserializeAttachment() as { at?: number }).at ?? 0;
+      if (Date.now() - last > DEAD_AFTER_MS) await this.webSocketClose(ws, 1011);
+    }
     const off = await this.ctx.storage.get<number>("offlineSince");
     if (off && !this.ctx.getWebSockets("agent").length) {
       if (Date.now() - off >= 3 * 60_000 - 1000) {
@@ -283,7 +292,8 @@ export class DeviceHub extends DurableObject<PushEnv> {
     const res = await db(this.env, `commands?device_id=eq.${deviceId}&${OPEN}&select=expires_at&order=expires_at.asc&limit=1`);
     const next = res.ok ? ((await res.json()) as { expires_at: string }[])[0] : undefined;
     const offAt = (await this.ctx.storage.get<number>("offlineSince")) ? (await this.ctx.storage.get<number>("offlineSince"))! + 3 * 60_000 : null;
-    const at = [next ? Date.parse(next.expires_at) + 1000 : null, offAt].filter((x): x is number => x !== null);
+    const alive = this.ctx.getWebSockets("agent").some((w) => w.readyState === WebSocket.OPEN) ? Date.now() + DEAD_AFTER_MS : null;
+    const at = [next ? Date.parse(next.expires_at) + 1000 : null, offAt, alive].filter((x): x is number => x !== null);
     if (at.length) await this.ctx.storage.setAlarm(Math.min(...at));
   }
 
