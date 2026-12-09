@@ -65,7 +65,7 @@ public static unsafe class LiveVideo
 
         public void GrabNv12(byte[] nv12)
         {
-            StretchBlt(mem, 0, 0, w, h, screen, 0, 0, sw, sh, 0x00CC0020 /*SRCCOPY*/ | 0x40000000 /*CAPTUREBLT*/);
+            StretchBlt(mem, 0, 0, w, h, screen, 0, 0, sw, sh, 0x00CC0020 /*SRCCOPY*/ /* no CAPTUREBLT: it makes the mouse cursor flicker on the PC */);
             var ci = new CURSORINFO { cbSize = sizeof(CURSORINFO) };
             if (GetCursorInfo(ref ci) && (ci.flags & 1) != 0) // the mouse pointer, scaled to the frame
                 DrawIconEx(mem, ci.x * w / sw, ci.y * h / sh, ci.hCursor, 0, 0, 0, IntPtr.Zero, 3 /*DI_NORMAL*/);

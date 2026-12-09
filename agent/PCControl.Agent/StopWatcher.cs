@@ -11,7 +11,7 @@ public sealed class StopWatcher(IHostEnvironment env, IHostApplicationLifetime a
 
     protected override void OnStop()
     {
-        StoppedByHand = true;
+        StoppedByHand = !Updater.Installing;
         base.OnStop();
     }
 }

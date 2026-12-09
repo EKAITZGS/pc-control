@@ -10,6 +10,8 @@ namespace PCControl.Agent;
 static class Updater
 {
     const string Repo = "EKAITZGS/pc-control", Asset = "PCControl.Agent.exe";
+    /// <summary>Set just before our own installer stops the service, so that stop is not reported as someone switching it off.</summary>
+    public static volatile bool Installing;
 
     public static async Task LoopAsync(ILogger log, CancellationToken stop)
     {
@@ -20,7 +22,7 @@ static class Updater
             {
                 try { await CheckAsync(log, stop); }
                 catch (Exception ex) when (ex is not OperationCanceledException) { log.LogWarning("Update check failed: {Message}", ex.Message); }
-                await Task.Delay(TimeSpan.FromHours(3) + TimeSpan.FromMinutes(Random.Shared.Next(60)), stop); // spread a classroom's PCs
+                await Task.Delay(TimeSpan.FromMinutes(30 + Random.Shared.Next(30)), stop); // spread a classroom's PCs
             }
         }
         catch (OperationCanceledException) { }
@@ -28,10 +30,17 @@ static class Updater
 
     static async Task CheckAsync(ILogger log, CancellationToken ct)
     {
+        var current = Version.Parse(Machine.AgentVersion);
+        // The API allows 60 calls/hour per IP, and a school's PCs share one: ask the plain web page (its redirect names the tag) first.
+        using (var peek = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) })
+        {
+            using var r = await peek.GetAsync($"https://github.com/{Repo}/releases/latest", ct);
+            var tag = r.Headers.Location?.OriginalString.Split('/').LastOrDefault() ?? "";
+            if (Version.TryParse(tag.TrimStart('v'), out var seen) && seen <= current) return;
+        }
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("PCControl-Agent");
         var rel = JsonNode.Parse(await http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest", ct))!;
-        var current = Version.Parse(Machine.AgentVersion);
         if (!Version.TryParse(((string?)rel["tag_name"] ?? "").TrimStart('v'), out var latest) || latest <= current) return;
 
         var asset = rel["assets"]?.AsArray().FirstOrDefault(a => (string?)a?["name"] == Asset);
@@ -57,6 +66,7 @@ static class Updater
         }
         log.LogInformation("Updating {Current} -> {Version}", current, latest);
         // Separate process: it stops this service, replaces the exe in Program Files and starts the service again.
+        Installing = true;
         Process.Start(new ProcessStartInfo(exe, "install") { UseShellExecute = false, CreateNoWindow = true });
     }
 }

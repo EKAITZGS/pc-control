@@ -97,7 +97,7 @@ export async function centerRoute(req: Request, env: SupabaseEnv & PushEnv, me: 
     ]);
     if (!pcs.ok || !rooms.ok) throw new Error(`overview failed: ${pcs.status} ${rooms.status}`);
     type Row = { id: string; name: string; group_id: string | null; device_status: { online: boolean; last_seen_at: string | null } | { online: boolean; last_seen_at: string | null }[] | null };
-    const devices = ((await pcs.json()) as Row[]).map((d) => { const st = Array.isArray(d.device_status) ? d.device_status[0] : d.device_status; return { id: d.id, name: d.name, group_id: d.group_id, online: !!st?.online, last_seen_at: st?.last_seen_at ?? null }; });
+    const devices = ((await pcs.json()) as Row[]).map((d) => { const st = Array.isArray(d.device_status) ? d.device_status[0] : d.device_status; return { id: d.id, name: d.name, group_id: d.group_id, online: !!st?.online && Date.now() - Date.parse(st.last_seen_at ?? "") < 3 * 60_000, last_seen_at: st?.last_seen_at ?? null }; });
     return Response.json({ center: center.center_name, devices, groups: await rooms.json() });
   }
 

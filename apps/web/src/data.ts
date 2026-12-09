@@ -31,6 +31,9 @@ export function orgOf(d: Data): "personal" | OrgKind {
 export const termsOf = (d: Data): Terms => TERMS[orgOf(d)];
 
 /** Everything the screens show, kept live with Supabase Realtime (RLS applies to the stream too). */
+/** A PC that loses power or network never closes its connection, so the server keeps "online"; agents report every minute. */
+export const live = (s: Status, now = Date.now()) => ({ ...s, online: s.online && !!s.last_seen_at && now - Date.parse(s.last_seen_at) < 3 * 60_000 });
+
 export function useData(): Data {
   const [state, setState] = useState<Omit<Data, "reload">>({
     loaded: false, devices: [], groups: [], notes: [], center: null, teachers: [], myRequest: null, pending: null, requests: [], status: {}, schedules: [], ops7d: 0, profile: null, plan: null,
@@ -65,7 +68,7 @@ export function useData(): Data {
       myRequest: ((rq.data ?? []) as CenterRequest[]).find((x) => x.user_id === me) ?? null,
       requests: ad.data?.length ? ((rq.data ?? []) as CenterRequest[]) : [],
       pending: ad.data?.length ? ((rq.data ?? []) as CenterRequest[]).filter((x) => x.status === "pending") : null,
-      status: Object.fromEntries((s.data ?? []).map((x: Status) => [x.device_id, x])),
+      status: Object.fromEntries((s.data ?? []).map((x: Status) => [x.device_id, live(x)])),
       schedules: mine(sc.data) as Schedule[],
       ops7d: ops.count ?? 0,
       profile: pr.data, plan: pl.data,
