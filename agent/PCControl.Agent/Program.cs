@@ -54,6 +54,10 @@ switch (args.FirstOrDefault()?.ToLowerInvariant() ?? (WindowsServiceHelpers.IsWi
         if (args.Length < 2 || !System.Text.RegularExpressions.Regex.IsMatch(args[1], "^[0-9a-f]{16}$")) return Fail("Usage: launch <id>");
         Console.Write(StartMenu.Launch(args[1]));
         return 0;
+    case "openurl": // a link checked again by OpenUrl.Helper, hex-encoded so it is one plain argument
+        if (args.Length < 3) return Fail("Usage: openurl <default|chrome|firefox|msedge> <hex>");
+        Console.Write(OpenUrl.Helper(args[1], args[2]));
+        return 0;
     case "reopen": // only a browser from Parental's fixed list, never a path
         if (args.Length < 2 || !Parental.RestartableBrowsers.Contains(args[1])) return Fail("Usage: reopen <chrome|msedge|brave|firefox>");
         Console.Write(Parental.Reopen(args[1]));

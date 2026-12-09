@@ -10,6 +10,14 @@ describe("parseParams", () => {
     expect(parseParams("CLOSE_APP", { pid: 1234, force: "yes" })).toBeUndefined();
     expect(parseParams("CLOSE_APP", null)).toBeUndefined();
   });
+  it("OPEN_URL only takes http(s) links and a known browser", () => {
+    expect(parseParams("OPEN_URL", { url: "https://poki.com/es", browser: "chrome" })).toEqual({ url: "https://poki.com/es", browser: "chrome" });
+    expect(parseParams("OPEN_URL", { url: "http://a.test/x y" })).toEqual({ url: "http://a.test/x%20y", browser: "default" });
+    for (const url of ["file:///C:/Windows/System32/cmd.exe", "javascript:alert(1)", "C:\\x.exe", "--headless", "https://u:p@a.test", "x".repeat(3000)])
+      expect(parseParams("OPEN_URL", { url }), url).toBeUndefined();
+    expect(parseParams("OPEN_URL", { url: "https://a.test", browser: "cmd" })).toBeUndefined();
+    expect(parseParams("OPEN_URL", null)).toBeUndefined();
+  });
   it("LAUNCH_APP only takes a shortcut id, never a path", () => {
     expect(parseParams("LAUNCH_APP", { id: "0123456789abcdef" })).toEqual({ id: "0123456789abcdef" });
     expect(parseParams("LAUNCH_APP", { id: "C:/Windows/System32/cmd.exe" })).toBeUndefined();

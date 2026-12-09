@@ -15,6 +15,7 @@ import { AlertList } from "./Alerts";
 import { CenterCard } from "./Center";
 import { Qr } from "./Qr";
 import { ScanButton } from "./Link";
+import { OpenLink } from "./OpenLink";
 
 const OP_ICON = { SHUTDOWN: Power, RESTART: RotateCw, SLEEP: Moon } as const;
 const CMD_STATUS: Record<string, [string, "ok" | "bad" | "muted"]> = {
@@ -382,6 +383,11 @@ function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: 
                 {!on && <p className="muted small">El ordenador tiene que estar encendido y conectado para recibir órdenes.</p>}
                 {on && !sleepOk && <p className="muted small">Este equipo no admite suspensión.</p>}
               </Panel>
+              <OpenLink disabled={!on} sub={on ? "Una web en su navegador: Chrome, Firefox, Edge…" : "El ordenador tiene que estar encendido"} send={async (url, browser) => {
+                const c = await runCommand(device.id, "OPEN_URL", { params: { url, browser } });
+                if (c.status !== "COMPLETED") throw new Error(c.error || "TIMEOUT");
+                return "Abierto en el PC.";
+              }} />
             </div>
             <Panel title="Uso ahora" sub={on ? "En vivo mientras tienes esta pantalla abierta" : "Sin datos recientes"}
               action={<button className="icon-btn" aria-label="Actualizar datos" disabled={!on || !!busy} onClick={() => run("GET_STATUS")}>{busy === "GET_STATUS" ? <span className="spinner" /> : <RotateCw size={18} />}</button>}>

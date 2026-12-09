@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { ChevronRight, KeyRound, Lock, LockOpen, Moon, Power, RotateCw, SlidersHorizontal, Trash2, Users } from "lucide-react";
 import { AGENT_DOWNLOAD, api, errText, OP_LABEL, supabase } from "./api";
 import { orgOf, termsOf, type Data } from "./data";
+import { OpenLink } from "./OpenLink";
 import { Qr } from "./Qr";
 import { Dot, Header, Sheet } from "./ui";
 
@@ -128,6 +129,12 @@ export function GroupDetail({ data, id, go }: { data: Data; id: string; go: (p: 
           </button>
         ))}
       </div>
+      <OpenLink disabled={!pcs.length} sub="La misma web en todos los ordenadores encendidos" send={async (url, browser) => {
+        const r = await post<{ results: Order[] }>("/commands", { operation: "OPEN_URL", params: { url, browser } });
+        setOrders(r.results); follow(r.results);
+        const sent = r.results.filter((o) => o.status !== "FAILED").length;
+        return `Enviado a ${sent} de ${r.results.length} ordenadores. Abajo ves cuántos lo han abierto.`;
+      }} />
       <button className="card apps-entry" onClick={() => go(`/groups/${id}/settings`)}>
         <SlidersHorizontal size={24} className="accent" />
         <span className="grow"><strong>Ajustes del grupo</strong><small className="muted">Horarios, webs, modo estudio y juegos para todos</small></span>

@@ -1,5 +1,5 @@
 import { newPairingCode, sha256Hex } from "./auth";
-import { COMMAND_TTL_MS, CONFIRM_REQUIRED, isUuid, type Operation } from "@pc-control/protocol";
+import { COMMAND_TTL_MS, CONFIRM_REQUIRED, isUuid, parseParams, type Operation } from "@pc-control/protocol";
 import { memberSees } from "./center";
 import { GROUP_DEFAULTS, lockPatch, parseSettingsPatch, RELEASED_SETTINGS } from "./parental";
 import { db, type SupabaseEnv } from "./supabase";
@@ -7,7 +7,7 @@ import { db, type SupabaseEnv } from "./supabase";
 type Hub = (deviceId: string) => { fetch(url: string, init?: RequestInit): Promise<Response> };
 type Group = { id: string; name: string; settings: Record<string, unknown> };
 
-const GROUP_OPS = ["SHUTDOWN", "RESTART", "SLEEP"];
+const GROUP_OPS = ["SHUTDOWN", "RESTART", "SLEEP", "OPEN_URL"];
 const MAX_IDS = 1000;
 const CLASS_CODE_TTL_MS = 8 * 3_600_000; // a school day to walk round the classroom
 const err = (status: number, error: string) => Response.json({ error }, { status });
@@ -110,11 +110,13 @@ export async function groupRoute(req: Request, env: SupabaseEnv, userId: string,
     const operation = b?.operation;
     if (typeof operation !== "string" || !GROUP_OPS.includes(operation)) return err(400, "INVALID_OPERATION");
     if (CONFIRM_REQUIRED.includes(operation as Operation) && b?.confirm !== true) return err(400, "CONFIRMATION_REQUIRED");
+    const params = parseParams(operation as Operation, b?.params);
+    if (params === undefined) return err(400, "INVALID_PARAMS");
     const ids = await members(env, userId, group.id);
     if (!ids.length) return Response.json({ results: [] });
     const expires_at = new Date(Date.now() + COMMAND_TTL_MS).toISOString();
     const orders = await rows<{ id: string; device_id: string }>(env, "commands",
-      { method: "POST", body: JSON.stringify(ids.map((device_id) => ({ user_id: userId, actor_id: me, device_id, operation, expires_at }))) });
+      { method: "POST", body: JSON.stringify(ids.map((device_id) => ({ user_id: userId, actor_id: me, device_id, operation, expires_at, params }))) });
     const results: { id: string; device_id: string; status: string; error?: string }[] = [];
     for (const batch of chunks(orders, 50))
       await Promise.all(batch.map(async (cmd) => {

@@ -71,7 +71,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 // ---------- formatting (es-ES) ----------
 export const OP_LABEL: Record<string, string> = {
   SHUTDOWN: "Apagar", RESTART: "Reiniciar", SLEEP: "Suspender", GET_STATUS: "Estado", GET_METRICS: "Métricas", GET_SYSTEM_INFO: "Información",
-  LIST_APPS: "Aplicaciones", CLOSE_APP: "Cerrar aplicación", SCREENSHOT: "Captura de pantalla", LIST_SHORTCUTS: "Menú Inicio", LAUNCH_APP: "Abrir aplicación",
+  LIST_APPS: "Aplicaciones", CLOSE_APP: "Cerrar aplicación", SCREENSHOT: "Captura de pantalla", LIST_SHORTCUTS: "Menú Inicio", LAUNCH_APP: "Abrir aplicación", OPEN_URL: "Abrir enlace",
 };
 const ERRORS: Record<string, string> = {
   DEVICE_OFFLINE: "El ordenador no está conectado", TIMEOUT: "El ordenador no respondió a tiempo", RATE_LIMITED: "Demasiadas peticiones, espera un minuto",
@@ -89,7 +89,8 @@ const ERRORS: Record<string, string> = {
   NOT_OWNER: "Solo el propietario puede hacerlo", ALREADY_MEMBER: "Ya estás dentro de una organización: sal primero",
   TEST_MODE: "Quita primero el modo prueba de tu cuenta (tiene miembros)", INVALID_COUNT: "Indica un número de ordenadores entre 1 y 1000",
   INVALID_USES: "Elige entre 1 y 100 ordenadores", INVALID_NAME: "Escribe un nombre de hasta 64 letras",
-  APP_NOT_FOUND: "Esa aplicación ya no está en el menú Inicio del PC",
+  APP_NOT_FOUND: "Esa aplicación ya no está en el menú Inicio del PC", BROWSER_NOT_FOUND: "Ese navegador no está instalado en el PC: elige otro",
+  OPEN_FAILED: "El PC no pudo abrir el enlace",
   SCREEN_UNAVAILABLE: "No se puede ver la pantalla: el PC está bloqueado o mostrando un aviso de Windows",
 };
 export const errText = (e: string | null | undefined) => !e ? "" : ERRORS[e]

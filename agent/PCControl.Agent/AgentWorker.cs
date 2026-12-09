@@ -12,7 +12,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
 {
     const string Heartbeat = "{\"type\":\"HEARTBEAT\"}", HeartbeatAck = "{\"type\":\"HEARTBEAT_ACK\"}";
     static readonly TimeSpan HeartbeatEvery = TimeSpan.FromSeconds(30), MetricsEvery = TimeSpan.FromSeconds(60);
-    static readonly HashSet<string> Operations = ["SHUTDOWN", "RESTART", "SLEEP", "GET_STATUS", "GET_METRICS", "GET_SYSTEM_INFO", "LIST_APPS", "CLOSE_APP", "SCREENSHOT", "LIST_SHORTCUTS", "LAUNCH_APP"];
+    static readonly HashSet<string> Operations = ["SHUTDOWN", "RESTART", "SLEEP", "GET_STATUS", "GET_METRICS", "GET_SYSTEM_INFO", "LIST_APPS", "CLOSE_APP", "SCREENSHOT", "LIST_SHORTCUTS", "LAUNCH_APP", "OPEN_URL"];
 
     readonly SemaphoreSlim _send = new(1, 1);
     LiveStream? _liveStream;
@@ -201,6 +201,10 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
                     var appId = (string?)m["payload"]?["params"]?["id"];
                     if (appId is null || !System.Text.RegularExpressions.Regex.IsMatch(appId, "^[0-9a-f]{16}$")) { await Fail(ws, commandId, "INVALID_PARAMS", ct); return; }
                     result = StartMenu.Open(appId);
+                    break;
+                case "OPEN_URL":
+                    var link = m["payload"]?["params"];
+                    result = OpenUrl.Open((string?)link?["url"] ?? "", (string?)link?["browser"] ?? "default");
                     break;
                 case "CLOSE_APP":
                     var prm = m["payload"]?["params"];
