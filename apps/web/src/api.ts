@@ -9,7 +9,9 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 export const VAPID_PUBLIC_KEY = "BKzY5s6RKmAMcqY3y5w3SBjdzPX5qJHK-0OWiai41NcmxsJxoQ4RVSnlRWVqBb8Xt8RJVteyW7QTCh0BWPnykgA";
 export const AGENT_DOWNLOAD = "https://github.com/EKAITZGS/pc-control/releases/latest";
 
-export type Device = { id: string; name: string; os_version: string | null; created_at: string; group_id: string | null };
+export type Device = { id: string; name: string; os_version: string | null; created_at: string; group_id: string | null; user_id?: string };
+/** Someone with access to one PC through an invitation. */
+export type Share = { device_id: string; user_id: string; can_control: boolean; name: string };
 export type OrgKind = "center" | "company";
 export type Member = { member_id: string; owner_id: string; name: string; center_name: string; org_kind: OrgKind; all_groups: boolean; center_member_groups: { group_id: string }[] };
 export type CenterRequest = { user_id: string; email: string; center_name: string; pcs: number; kind: OrgKind; status: "pending" | "approved" | "rejected"; created_at: string };
@@ -84,6 +86,7 @@ const ERRORS: Record<string, string> = {
   ADMIN_ONLY: "Solo el administrador de la organización puede hacerlo",
   LOCKED_BY_OTHER: "Lo bloqueó otra persona: solo ella o el administrador pueden desbloquearlo",
   INVALID_KIND: "Elige centro educativo o empresa", INVALID_CODE: "Código no válido o caducado",
+  ALREADY_YOURS: "Este ordenador ya es tuyo", VIEW_ONLY: "Solo puedes ver este ordenador",
   CANNOT_JOIN: "Esta cuenta ya tiene ordenadores, profesores o centro: usa una cuenta nueva",
   NOT_APPROVED: "Tu cuenta todavía no está aprobada como centro", ALREADY_CENTER: "Tu cuenta ya es un centro", NOT_PENDING: "Esa solicitud ya estaba resuelta",
   NOT_OWNER: "Solo el propietario puede hacerlo", ALREADY_MEMBER: "Ya estás dentro de una organización: sal primero",

@@ -1,12 +1,12 @@
 import { Fragment, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import {
-  Activity, AppWindow, CalendarClock, CalendarDays, Check, ChevronRight, Clock, Copy, Cpu, Download, HardDrive, LogOut,
+  Activity, AppWindow, CalendarClock, CalendarDays, Check, ChevronRight, Clock, Copy, Cpu, Download, Eye, HardDrive, LogOut, Share2,
   MemoryStick, Monitor, MonitorPlay, MonitorX, Moon, Pencil, Plus, Power, Rocket, RotateCw, ShieldCheck, Thermometer, Timer, Trash2, Users,
 } from "lucide-react";
 import type { Session } from "@supabase/supabase-js";
 import {
   AGENT_DOWNLOAD, DAY_SHORT, cap, OP_LABEL, ago, api, diskTotals, errText, fleetHealth, gb, issues, osShort, pct, ramPct, runCommand, scheduleText, supabase, uptime, when,
-  type Command, type Device, type Group, type MetricPoint, type OpenApp, type Schedule, type Status,
+  type Command, type Device, type Group, type MetricPoint, type OpenApp, type Schedule, type Share, type Status,
 } from "./api";
 import { lastSeenAlert, termsOf, useWatch, type Data } from "./data";
 import { Bar, ConfirmDialog, EmptyState, ErrorState, Header, LoadingState, MetricCard, Panel, PcArt, Sheet, Spark, StatusBadge, Tabs, Toggle } from "./ui";
@@ -16,6 +16,7 @@ import { CenterCard } from "./Center";
 import { Qr } from "./Qr";
 import { ScanButton } from "./Link";
 import { OpenLink } from "./OpenLink";
+import { Sessions } from "./Sessions";
 
 const OP_ICON = { SHUTDOWN: Power, RESTART: RotateCw, SLEEP: Moon } as const;
 const CMD_STATUS: Record<string, [string, "ok" | "bad" | "muted"]> = {
@@ -343,7 +344,9 @@ function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: 
   const [step, setStep] = useState<MenuStep | null>(null);
   const sleepOk = s?.system_info?.sleep_supported !== false;
   const room = data.groups.find((g) => g.id === device.group_id), warn = issues(s), up = uptime(s?.uptime_seconds);
-  const admin = !data.center;
+  // A PC someone shared with me by invitation: «solo ver» hides every order; neither kind manages the PC.
+  const guest = data.shares.find((x) => x.device_id === device.id && x.user_id === data.me), viewer = !!guest && !guest.can_control;
+  const admin = !data.center && !guest;
 
   const power = [
     { op: "SHUTDOWN", label: "Apagar", icon: <Power size={22} />, danger: true, disabled: !on },
@@ -369,10 +372,11 @@ function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: 
                   <StatusBadge online={on} label={on ? "Conectado" : `Desconectado · visto ${ago(s?.last_seen_at ?? null)}`} />
                   <p className="muted small">{osShort(device, s)}{on && up ? ` · encendido ${up}` : ""}</p>
                   {s?.system_info?.cpu_model && <p className="muted small">{s.system_info.cpu_model}</p>}
+                  {guest && <p className="muted small"><Share2 size={14} aria-hidden /> Compartido contigo · {viewer ? "solo ver" : "puedes controlarlo"}</p>}
                   {warn.length > 0 && <p className="notice warn-notice"><Thermometer size={16} aria-hidden /> {warn.join(" · ")}</p>}
                 </div>
               </div>
-              <Panel title="Energía">
+              {!viewer && <><Panel title="Energía">
                 <div className="power-row">
                   {power.map((a) => (
                     <button key={a.op} className={`action ${a.danger ? "danger" : ""}`} disabled={a.disabled || !!busy} onClick={() => setConfirm(a.op)}>
@@ -387,10 +391,10 @@ function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: 
                 const c = await runCommand(device.id, "OPEN_URL", { params: { url, browser } });
                 if (c.status !== "COMPLETED") throw new Error(c.error || "TIMEOUT");
                 return "Abierto en el PC.";
-              }} />
+              }} /></>}
             </div>
             <Panel title="Uso ahora" sub={on ? "En vivo mientras tienes esta pantalla abierta" : "Sin datos recientes"}
-              action={<button className="icon-btn" aria-label="Actualizar datos" disabled={!on || !!busy} onClick={() => run("GET_STATUS")}>{busy === "GET_STATUS" ? <span className="spinner" /> : <RotateCw size={18} />}</button>}>
+              action={<button className="icon-btn" aria-label="Actualizar datos" disabled={!on || !!busy || viewer} onClick={() => run("GET_STATUS")}>{busy === "GET_STATUS" ? <span className="spinner" /> : <RotateCw size={18} />}</button>}>
               <MetricRow label="CPU" value={on ? pct(s?.cpu_percent) : "—"} bar={on ? s?.cpu_percent ?? null : null} side={on ? pct(s?.cpu_percent) : ""} />
               <MetricRow label="RAM" value={on && s?.ram_total_bytes ? `${gb(s.ram_used_bytes).replace(" GB", "")} / ${gb(s.ram_total_bytes)}` : "—"} bar={on ? ramPct(s) : null} side={on ? pct(ramPct(s)) : ""} />
               <MetricRow label="Almacenamiento" value={disk ? `${gb(disk.free)} libres de ${gb(disk.total)}` : "—"} bar={disk?.pct ?? null} side={disk ? pct(disk.pct) : ""} />
@@ -401,7 +405,7 @@ function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: 
 
         {tab === "remote" && (!on ? offline : <RemotePanel device={device} />)}
 
-        {tab === "apps" && (!on ? offline : (
+        {tab === "apps" && (viewer ? <EmptyState icon={<Eye size={28} />} title="Solo puedes ver este ordenador" text="Quien te lo compartió puede darte permiso para controlarlo." /> : !on ? offline : (
           <div className="detail-grid">
             <AppsPanel device={device} />
             <LaunchPanel device={device} />
@@ -433,15 +437,17 @@ function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: 
         {tab === "settings" && (
           <Panel title="Configuración">
             <div className="menu-list">
-              <button onClick={() => go(`/parental/${device.id}`)}><ShieldCheck size={20} />{device.group_id ? t.control : "Control parental"}<small className="muted">Bloqueo, juegos, webs y avisos</small></button>
-              <button onClick={() => go("/automations")}><CalendarClock size={20} />Automatizaciones<small className="muted">Apagados y reinicios programados</small></button>
+              {!viewer && <button onClick={() => go(`/parental/${device.id}`)}><ShieldCheck size={20} />{device.group_id && !guest ? t.control : "Control parental"}<small className="muted">Bloqueo, juegos, webs y avisos</small></button>}
+              {!guest && <button onClick={() => go("/automations")}><CalendarClock size={20} />Automatizaciones<small className="muted">Apagados y reinicios programados</small></button>}
+              {guest && <button className="danger-text" onClick={() => setStep("leave")}><Trash2 size={20} />Dejar de ver este ordenador</button>}
               {admin && <>
+                <button onClick={() => setStep("share")}><Share2 size={20} />Compartir este ordenador<small className="muted">Con un código, solo este PC</small></button>
                 <button onClick={() => setStep("rename")}><Pencil size={20} />Cambiar nombre</button>
                 <button onClick={() => setStep("group")}><Users size={20} />{cap(t.group)}: {room?.name ?? "ninguno"}</button>
                 <button className="danger-text" onClick={() => setStep("unlink")}><Trash2 size={20} />Desvincular</button>
               </>}
             </div>
-            {!admin && <p className="muted small">Cambiar nombre, {t.group} o desvincular lo hace el {t.admin}.</p>}
+            {!admin && <p className="muted small">{guest ? "Cambiar nombre, compartir o desvincular lo hace su dueño." : `Cambiar nombre, ${t.group} o desvincular lo hace el ${t.admin}.`}</p>}
           </Panel>
         )}
       </div>
@@ -453,7 +459,7 @@ function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: 
             : "Los programas abiertos pueden perder el trabajo que no esté guardado. Windows puede pedir confirmación si alguna aplicación lo bloquea."}
           onConfirm={() => run(confirm, true)} onClose={() => setConfirm(null)} />
       )}
-      {step && <DeviceMenu t={t} step={step} groups={data.groups} device={device} onClose={() => setStep(null)} go={go} reload={data.reload} />}
+      {step && <DeviceMenu t={t} step={step} groups={data.groups} shares={data.shares.filter((x) => x.device_id === device.id)} device={device} onClose={() => setStep(null)} go={go} reload={data.reload} />}
     </>
   );
 }
@@ -594,10 +600,19 @@ function MetricRow({ label, value, bar, side }: { label: string; value: string; 
   );
 }
 
-type MenuStep = "rename" | "group" | "unlink";
+type MenuStep = "rename" | "group" | "unlink" | "share" | "leave";
 
-function DeviceMenu({ t, step, device, groups, onClose, go, reload }: { t: ReturnType<typeof termsOf>; step: MenuStep; device: Device; groups: Group[]; onClose: () => void; go: (p: string) => void; reload: () => void }) {
+function DeviceMenu({ t, step, device, groups, shares, onClose, go, reload }: { t: ReturnType<typeof termsOf>; step: MenuStep; device: Device; groups: Group[]; shares: Share[]; onClose: () => void; go: (p: string) => void; reload: () => void }) {
   const [name, setName] = useState(device.name), [err, setErr] = useState("");
+  const [invite, setInvite] = useState<{ code: string; control: boolean } | null>(null), [copied, setCopied] = useState(false);
+  async function share(control: boolean) {
+    try { setErr(""); setInvite({ ...(await api<{ code: string }>(`/api/devices/${device.id}/invite`, { method: "POST", body: JSON.stringify({ control }) })), control }); }
+    catch (e) { setErr(errText((e as Error).message)); }
+  }
+  async function unshare(s: Share) {
+    try { await api(`/api/devices/${device.id}/shares/${s.user_id}`, { method: "DELETE" }); reload(); } catch (e) { setErr(errText((e as Error).message)); }
+  }
+  const link = invite ? `${location.origin}/#/share?code=${invite.code}` : "";
   async function rename(e: FormEvent) {
     e.preventDefault();
     const { error } = await supabase.from("devices").update({ name: name.trim() }).eq("id", device.id);
@@ -616,7 +631,39 @@ function DeviceMenu({ t, step, device, groups, onClose, go, reload }: { t: Retur
     catch (e) { setErr(errText((e as Error).message)); }
   }
   return (
-    <Sheet title={step === "rename" ? "Cambiar nombre" : step === "group" ? cap(t.group) : `¿Desvincular ${device.name}?`} onClose={onClose}>
+    <Sheet title={step === "rename" ? "Cambiar nombre" : step === "group" ? cap(t.group) : step === "share" ? `Compartir ${device.name}` : step === "leave" ? `¿Dejar de ver ${device.name}?` : `¿Desvincular ${device.name}?`} onClose={onClose}>
+      {step === "share" && (
+        <>
+          <p className="muted">La otra persona verá solo este ordenador, con su propia cuenta. El código sirve una vez y caduca en 48 horas.</p>
+          {!invite ? (
+            <div className="menu-list">
+              <button onClick={() => share(false)}><Eye size={20} />Solo ver<small className="muted">Estado, pantalla en directo y uso</small></button>
+              <button onClick={() => share(true)}><MonitorPlay size={20} />Ver y controlar<small className="muted">Además apagar, abrir apps y control parental</small></button>
+            </div>
+          ) : (
+            <>
+              <div className="code-box"><span>{invite.code.slice(0, 4)}-{invite.code.slice(4)}</span>
+                <button className="icon-btn" aria-label="Copiar enlace" onClick={() => { navigator.clipboard.writeText(link); setCopied(true); setTimeout(() => setCopied(false), 2000); }}>
+                  {copied ? <Check size={20} className="accent" /> : <Copy size={20} />}
+                </button>
+              </div>
+              <Qr text={link} />
+              <p className="muted small center-text">{invite.control ? "Ver y controlar" : "Solo ver"} · que abra el enlace o escriba el código en Equipos › Vincular › «Me han compartido un ordenador».</p>
+            </>
+          )}
+          {shares.length > 0 && <>
+            <p className="muted small">Tienen acceso (toca para quitarlo):</p>
+            <div className="menu-list">{shares.map((s) => <button key={s.user_id} onClick={() => unshare(s)}><Trash2 size={20} />{s.name || "Invitado"}<small className="muted">{s.can_control ? "Ver y controlar" : "Solo ver"}</small></button>)}</div>
+          </>}
+        </>
+      )}
+      {step === "leave" && (
+        <>
+          <p className="muted">Dejarás de verlo. Su dueño lo conserva y puede volver a invitarte.</p>
+          <button className="btn danger-fill" onClick={unlink}>Dejar de verlo</button>
+          <button className="btn" onClick={onClose}>Cancelar</button>
+        </>
+      )}
       {step === "rename" && (
         <form onSubmit={rename} className="sheet-form">
           <label>Nombre<input value={name} maxLength={64} required onChange={(e) => setName(e.target.value)} autoFocus /></label>
@@ -921,6 +968,7 @@ export function AddDevice({ data, go }: { data: Data; go: (p: string) => void })
       <div className="card pair">
         <p className="muted">¿Estás delante del ordenador? Instala el agente y escanea el QR que muestra, sin escribir códigos.</p>
         <ScanButton go={go} />
+        <button className="btn" onClick={() => go("/share")}><Share2 size={18} /> Me han compartido un ordenador</button>
         <p className="muted small">O usa un código:</p>
         <div className="step"><span className="step-n">1</span><div><strong>Descarga e instala el agente</strong>
           <p className="muted">Descarga PC Control Agent en el ordenador con Windows 11.</p>
@@ -948,6 +996,33 @@ export function AddDevice({ data, go }: { data: Data; go: (p: string) => void })
             <p className="muted small center-text"><Clock size={14} /> Válido durante {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")} · esperando al ordenador…</p>
           </>
         )}
+      </div>
+    </>
+  );
+}
+
+/** Redeems an invitation to someone else's PC (link #/share?code=… or typed). Works for any account, teachers too. */
+export function JoinShare({ data, go }: { data: Data; go: (p: string) => void }) {
+  const [code, setCode] = useState(() => new URLSearchParams(location.hash.split("?")[1] ?? "").get("code") ?? "");
+  const [err, setErr] = useState(""), [busy, setBusy] = useState(false);
+  async function join(e: FormEvent) {
+    e.preventDefault(); setBusy(true); setErr("");
+    try {
+      const r = await api<{ device_id: string }>("/api/shares/join", { method: "POST", body: JSON.stringify({ code }) });
+      await data.reload(); go(`/devices/${r.device_id}`);
+    } catch (e) { setErr(errText((e as Error).message)); }
+    setBusy(false);
+  }
+  return (
+    <>
+      <Header title="Ordenador compartido" back crumbs={[["Equipos", "#/devices"], ["Compartido"]]} />
+      <div className="card pair">
+        <p className="muted">Escribe el código que te ha pasado el dueño del ordenador. Lo verás junto a los tuyos, y él puede quitarte el acceso cuando quiera.</p>
+        <form className="sheet-form" onSubmit={join}>
+          <label>Código<input value={code} maxLength={12} autoCapitalize="characters" onChange={(e) => setCode(e.target.value)} autoFocus /></label>
+          <button className="btn primary" disabled={busy || !code.trim()}>Ver el ordenador</button>
+        </form>
+        {err && <p className="notice bad">{err}</p>}
       </div>
     </>
   );
@@ -986,7 +1061,8 @@ export function Profile({ data, session, name }: { data: Data; session: Session;
               <dt>Zona horaria</dt><dd>{Intl.DateTimeFormat().resolvedOptions().timeZone}</dd>
             </dl>
           </Panel>
-          <button className="btn danger-outline" onClick={() => supabase.auth.signOut()}><LogOut size={18} /> Cerrar sesión</button>
+          <button className="btn danger-outline" onClick={() => supabase.auth.signOut({ scope: "local" })}><LogOut size={18} /> Cerrar sesión aquí</button>
+          <Sessions />
         </div>
         <div className="stack"><CenterCard data={data} /></div>
       </div>

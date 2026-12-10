@@ -9,7 +9,7 @@ import { lastSeenAlert, termsOf, useData, useOnline, useRoute, type Data } from 
 import { Alerts } from "./Alerts";
 import { Admin, CenterCard, CenterView } from "./Center";
 import { LinkPc } from "./Link";
-import { AddDevice, Automations, Dashboard, DeviceDetail, Devices, Monitoring, Profile, Remote } from "./screens";
+import { AddDevice, Automations, Dashboard, DeviceDetail, Devices, JoinShare, Monitoring, Profile, Remote } from "./screens";
 import { Parental } from "./Parental";
 import { GroupDetail, Groups } from "./Groups";
 import { Watch } from "./Watch";
@@ -83,7 +83,7 @@ function Shell({ session }: { session: Session }) {
   const [first, id] = route;
   const section = first?.split("?")[0]; // "join?code=…" is a teacher invitation link
   const name = data.profile?.display_name || (session.user.email ?? "").split("@")[0];
-  const active = section === "add" || section === "parental" || section === "link" ? "devices" : section === "join" ? "profile" : section ?? "";
+  const active = section === "add" || section === "parental" || section === "link" || section === "share" ? "devices" : section === "join" ? "profile" : section ?? "";
 
   const role = roleOf(data), t = termsOf(data);
   const nav = sections(role, t);
@@ -122,6 +122,7 @@ function Shell({ session }: { session: Session }) {
     case "join": case "profile": screen = <Profile data={data} session={session} name={name} />; break;
     case "add": screen = data.center ? <Devices data={data} go={go} /> : <AddDevice data={data} go={go} />; break;
     case "link": screen = <LinkPc data={data} go={go} />; break;
+    case "share": screen = <JoinShare data={data} go={go} />; break;
     case "admin": screen = role.owner ? (id ? <CenterView id={id} go={go} reload={data.reload} /> : <Admin data={data} go={go} />) : <Dashboard data={data} name={name} go={go} />; break;
     case "alerts": screen = <Alerts data={data} go={go} />; break;
     case "watch": screen = <Watch data={data} go={go} />; break;

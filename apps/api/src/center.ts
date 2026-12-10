@@ -30,9 +30,6 @@ export async function memberSees(env: SupabaseEnv, me: string, owner: string, gr
   return rpcBool(env, "member_sees", { p_me: me, p_owner: owner, p_group: groupId });
 }
 
-/** Can `me` (the person signed in, not their center) use this PC? Owner of a non-revoked PC, or a teacher of its room. */
-export const canAccessDevice = (env: SupabaseEnv, me: string, deviceId: string) => rpcBool(env, "can_access_device", { p_me: me, p_device: deviceId });
-
 async function rpcBool(env: SupabaseEnv, fn: string, args: Record<string, unknown>): Promise<boolean> {
   const res = await db(env, `rpc/${fn}`, { method: "POST", body: JSON.stringify(args) });
   if (!res.ok) throw new Error(`${fn} failed: ${res.status} ${await res.text()}`);
@@ -53,6 +50,7 @@ export function adminOnly(method: string, pathname: string): boolean {
   if (pathname === "/api/groups") return method === "POST";
   if (/^\/api\/groups\/[^/]+$/.test(pathname)) return true; // delete
   if (/^\/api\/groups\/[^/]+\/(devices|pairing-code)$/.test(pathname)) return true;
+  if (/^\/api\/devices\/[^/]+\/(invite|shares\/[^/]+)$/.test(pathname)) return true; // share one PC with someone
   // unlink a PC, or erase the account's alerts or activity log, or a PC's usage log
   return method === "DELETE" && (pathname === "/api/notifications" || pathname === "/api/activity" || /^\/api\/devices\/[^/]+(\/usage)?$/.test(pathname));
 }

@@ -3,7 +3,8 @@ import { isValidPublicKey, newPairingCode, normalizePairingCode, sha256Hex, veri
 import { DeviceHub } from "./device-hub";
 import { groupRoute } from "./groups";
 import { claimPairRequest, createPairRequest, pollPairRequest } from "./pair-request";
-import { accountOf, adminOnly, audit, canAccessDevice, centerRoute, isOwner } from "./center";
+import { accountOf, adminOnly, audit, centerRoute, isOwner } from "./center";
+import { deviceAccess, guestAllowed, leaveShare, shareRoute } from "./share";
 import { IMPORTANT_ALERTS, lockPatch, notify, parseSettingsPatch, PUSH_HOSTS, PUSH_LEVELS, type PushEnv } from "./parental";
 import { isTimeZone, nextWeeklyRun } from "./schedule";
 import { db, patch, type SupabaseEnv } from "./supabase";
@@ -136,10 +137,12 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (!me) return err(401, "UNAUTHORIZED");
   if (!(await env.USER_LIMITER.limit({ key: me })).success) return err(429, "RATE_LIMITED");
   // Everything below works on `userId`'s data: the center's for a teacher, with fewer rights.
-  const userId = await accountOf(env, me);
+  let userId = await accountOf(env, me);
   // The platform owner inside a center as support keeps the administrator's powers (except inviting, see centerRoute).
   if (userId !== me && adminOnly(req.method, pathname) && !(await isOwner(env, me))) return err(403, "ADMIN_ONLY");
   if (pathname.startsWith("/api/center/")) return centerRoute(req, env, me, userId);
+  const shared = await shareRoute(req, env, me, userId);
+  if (shared) return shared;
 
   if (pathname === "/api/notifications" && req.method === "DELETE") {
     // ?group_id= erases just that classroom/sector: the alerts of the PCs in it.
@@ -236,7 +239,14 @@ async function route(req: Request, env: Env): Promise<Response> {
   if (!m || !isUuid(m[1])) return err(404, "NOT_FOUND");
   const deviceId = m[1];
   // One gate for every PC route: the person signed in (a teacher only for their classrooms), not just their center.
-  if (!(await ownsDevice(env, me, deviceId))) return err(404, "NOT_FOUND");
+  const access = await deviceAccess(env, me, deviceId);
+  if (!access) return err(404, "NOT_FOUND");
+  if (access.guest) {
+    // Someone else's PC shared with me: "unlink" only leaves it; everything else works on the owner's rows.
+    if (!m[2] && req.method === "DELETE") return leaveShare(env, me, deviceId);
+    if (!guestAllowed(req.method, m[2], access.control)) return err(403, access.control ? "ADMIN_ONLY" : "VIEW_ONLY");
+    userId = access.owner;
+  }
 
   if (m[2] === "/settings" && req.method === "PATCH") {
     const parsed = parseSettingsPatch(await req.json().catch(() => null));
@@ -304,12 +314,14 @@ async function route(req: Request, env: Env): Promise<Response> {
 
 // Authorization: the secret key bypasses RLS, so this is the check. `who` is a person: the owner, or a teacher (only
 // the PCs of the classrooms assigned to them). Same SQL rule as RLS (member_sees); fails closed.
-const ownsDevice = (env: Env, who: string, deviceId: string) => canAccessDevice(env, who, deviceId);
+// A PC shared with `who` by invitation does not count here: guests never schedule (see the device gate for them).
+const ownsDevice = async (env: Env, who: string, deviceId: string) => (await deviceAccess(env, who, deviceId))?.guest === false;
 
 /** Records the order, hands it to the device's Durable Object, returns the order with its new status. */
 async function createCommand(env: Env, userId: string, deviceId: string, operation: string,
   opts: { idem?: string | null; scheduleId?: string; params?: CommandParams; actor?: string }): Promise<Response> {
-  if (!(await ownsDevice(env, opts.actor ?? userId, deviceId))) return err(404, "NOT_FOUND");
+  const access = await deviceAccess(env, opts.actor ?? userId, deviceId);
+  if (!access?.control) return err(404, "NOT_FOUND");
   const ins = await db(env, "commands", {
     method: "POST", headers: { Prefer: "return=representation" },
     body: JSON.stringify({
