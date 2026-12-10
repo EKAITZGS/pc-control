@@ -181,6 +181,7 @@ export class DeviceHub extends DurableObject<PushEnv> {
     if (typeof data !== "string") return ws.close(1003, "TEXT_ONLY");
     const v = validateAgentMessage(data, deviceId);
     if (!v.ok) return console.warn("rejected agent message", deviceId, v.error);
+    await this.backOnline(deviceId);
     const { msg } = v;
     const now = new Date().toISOString();
 
@@ -274,6 +275,7 @@ export class DeviceHub extends DurableObject<PushEnv> {
       const last = this.ctx.getWebSocketAutoResponseTimestamp(ws)?.getTime() ?? (ws.deserializeAttachment() as { at?: number }).at ?? 0;
       if (Date.now() - last > DEAD_AFTER_MS) await this.webSocketClose(ws, 1011);
     }
+    if (this.ctx.getWebSockets("agent").some((w) => w.readyState === WebSocket.OPEN)) await this.backOnline(deviceId);
     const off = await this.ctx.storage.get<number>("offlineSince");
     if (off && !this.ctx.getWebSockets("agent").length) {
       if (Date.now() - off >= 3 * 60_000 - 1000) {
@@ -422,6 +424,13 @@ export class DeviceHub extends DurableObject<PushEnv> {
     const rows = this.ctx.storage.sql.exec("SELECT day, exe, app, game, minutes FROM usage ORDER BY day DESC, minutes DESC").toArray();
     const keep = new Set([...new Set(rows.map((r) => r.day as string))].slice(0, Math.min(Math.max(1, Math.floor(days)), 35)));
     return rows.filter((r) => keep.has(r.day as string));
+  }
+
+  /** A live agent while marked offline: a late close of the old socket (e.g. both racing during a deploy) won. Undo it. */
+  private async backOnline(deviceId: string) {
+    if (!(await this.ctx.storage.get("offlineSince"))) return;
+    await this.ctx.storage.delete("offlineSince");
+    await this.setOnline(deviceId, true);
   }
 
   private async setOnline(deviceId: string, online: boolean) {
