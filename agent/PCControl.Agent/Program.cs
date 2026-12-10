@@ -12,8 +12,12 @@ using PCControl.Agent;
 const string ServiceName = "PCControlAgent";
 // Service permissions: SYSTEM and Administrators control it; any other signed-in user (a student's standard account)
 // may only see it. Without this a standard user cannot stop, change or delete it either; this pins it down explicitly.
-// Still listed in Services for administrators, who can stop and remove it (uninstall).
-const string ServiceSddl = "D:(A;;CCLCSWLOCRRC;;;AU)(A;;CCLCSWRPWPDTLOCRRC;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)";
+// Administrators may see and start it but not stop, disable or delete it from Services: it stays on whoever signs in.
+// Only `uninstall` (and our own install/update) widens the permissions first (AdminSddl), then stops it.
+const string ServiceSddl = "D:(A;;CCLCSWLOCRRC;;;AU)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;SY)(A;;CCLCSWRPLOCRRCWD;;;BA)";
+const string AdminSddl = "D:(A;;CCLCSWLOCRRC;;;AU)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)";
+// Every 5 min as SYSTEM: starts the service again if anything stopped it.
+const string WatchdogTask = "PCControl Watchdog";
 const string DefaultApi = "https://pc-control-api.ekaitzmartinezm.workers.dev";
 
 var apiArg = args.SkipWhile(a => a != "--api").Skip(1).FirstOrDefault();
@@ -75,6 +79,8 @@ switch (args.FirstOrDefault()?.ToLowerInvariant() ?? (WindowsServiceHelpers.IsWi
 
     case "uninstall":
         RequireAdmin();
+        Sc($"/delete /tn \"{WatchdogTask}\" /f", ignoreErrors: true, tool: "schtasks.exe");
+        Sc($"sdset {ServiceName} {AdminSddl}", ignoreErrors: true);
         Sc($"stop {ServiceName}", ignoreErrors: true);
         Sc($"delete {ServiceName}", ignoreErrors: true);
         Identity.Delete(); // removes the private key and config
@@ -224,6 +230,7 @@ static bool Install()
         Sc($"config {ServiceName} {binPath}", quiet: true);
         Sc($"sdset {ServiceName} {ServiceSddl}", quiet: true); // installs from older versions get the protected permissions too
         Sc($"start {ServiceName}", ignoreErrors: true, quiet: true);
+        Watchdog();
         return true;
     }
     Sc($"create {ServiceName} {binPath} start= delayed-auto DisplayName= \"PC CONTROL Agent\"", quiet: true);
@@ -231,8 +238,12 @@ static bool Install()
     Sc($"description {ServiceName} \"Remote power control and monitoring for PC CONTROL.\"", quiet: true);
     Sc($"failure {ServiceName} reset= 86400 actions= restart/5000/restart/30000/restart/60000", quiet: true);
     if (Identity.LoadConfig() is not null) Sc($"start {ServiceName}", quiet: true);
+    Watchdog();
     return false;
 }
+
+static void Watchdog() =>
+    Sc($"/create /tn \"{WatchdogTask}\" /ru SYSTEM /rl HIGHEST /sc minute /mo 5 /tr \"sc.exe start {ServiceName}\" /f", ignoreErrors: true, quiet: true, tool: "schtasks.exe");
 
 // The downloaded copy in Downloads shows up in Windows search as an app; the service runs from Program Files.
 // A running exe can't delete itself, so a hidden PowerShell waits for this window to close (Enter or X) and removes it.
@@ -252,6 +263,7 @@ static void DeleteDownloadOnExit()
 
 static void StopService()
 {
+    Sc($"sdset {ServiceName} {AdminSddl}", ignoreErrors: true, quiet: true); // the protected permissions forbid stopping, even to admins
     Sc($"stop {ServiceName}", ignoreErrors: true, quiet: true);
     for (int i = 0; i < 40; i++) // wait up to 20 s for the process to release the exe
     {
@@ -280,15 +292,16 @@ static void RestartIfInstalled()
     if (Sc($"query {ServiceName}", ignoreErrors: true, quiet: true) != 0) return;
     StopService();
     Sc($"start {ServiceName}", ignoreErrors: true, quiet: true);
+    Sc($"sdset {ServiceName} {ServiceSddl}", ignoreErrors: true, quiet: true);
 }
 
-static int Sc(string arguments, bool ignoreErrors = false, bool quiet = false)
+static int Sc(string arguments, bool ignoreErrors = false, bool quiet = false, string tool = "sc.exe")
 {
-    var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "sc.exe"), arguments)
+    var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, tool), arguments)
         { UseShellExecute = false, RedirectStandardOutput = quiet, CreateNoWindow = true };
     using var p = Process.Start(psi)!;
     if (quiet) p.StandardOutput.ReadToEnd();
     p.WaitForExit();
-    if (p.ExitCode != 0 && !ignoreErrors) throw new InvalidOperationException($"sc.exe {arguments} failed ({p.ExitCode})");
+    if (p.ExitCode != 0 && !ignoreErrors) throw new InvalidOperationException($"{tool} {arguments} failed ({p.ExitCode})");
     return p.ExitCode;
 }
