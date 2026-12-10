@@ -104,7 +104,17 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
 
         using var conn = CancellationTokenSource.CreateLinkedTokenSource(stop);
         var lastAck = DateTime.UtcNow;
-        await SendAsync(ws, Envelope("STATUS_UPDATE", null, Merge(await Machine.MetricsAsync(), new JsonObject { ["system_info"] = Machine.SystemInfo() })), conn.Token);
+        // Own loop, never blocked by a send or a slow sensor: a silent link is always dropped and retried.
+        var watchdog = Task.Run(async () =>
+        {
+            while (!conn.IsCancellationRequested)
+            {
+                await Task.Delay(TimeSpan.FromSeconds(10), conn.Token);
+                if (DateTime.UtcNow - lastAck > HeartbeatEvery * 2.5) { log.LogWarning("No heartbeat ack, reconnecting"); ws.Abort(); return; }
+            }
+        }, conn.Token);
+        var info = await Task.Run(() => new JsonObject { ["system_info"] = Machine.SystemInfo() }).WaitAsync(SlowRead, conn.Token);
+        await SendAsync(ws, Envelope("STATUS_UPDATE", null, Merge(await Metrics(), info)), conn.Token);
 
         var timers = Task.Run(async () =>
         {
@@ -112,7 +122,6 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
             while (!conn.IsCancellationRequested)
             {
                 await Task.Delay(HeartbeatEvery, conn.Token);
-                if (DateTime.UtcNow - lastAck > HeartbeatEvery * 2.5) { log.LogWarning("No heartbeat ack, reconnecting"); ws.Abort(); return; }
                 await SendRawAsync(ws, Heartbeat, conn.Token);
                 if (DateTime.UtcNow < _watchUntil && DateTime.UtcNow >= _nextMetrics) await SendMetricsAsync(ws, conn.Token);
                 // Once a minute, only when the policy asks: the server uses it as its clock for schedules and limits.
@@ -144,7 +153,8 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
         {
             _live = null;
             conn.Cancel();
-            try { await timers; } catch { /* cancelled */ }
+            // A read stuck in a driver must not stop the reconnection: give up waiting for it after 5 s.
+            try { await Task.WhenAny(Task.WhenAll(timers, watchdog), Task.Delay(5000)); } catch { /* cancelled */ }
         }
     }
 
@@ -188,9 +198,9 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
             JsonObject result;
             switch (op)
             {
-                case "GET_STATUS": result = Merge(await Machine.MetricsAsync(), new JsonObject { ["online"] = true }); break;
+                case "GET_STATUS": result = Merge(await Metrics(), new JsonObject { ["online"] = true }); break;
                 case "GET_METRICS":
-                    result = await Machine.MetricsAsync();
+                    result = await Metrics();
                     await SendAsync(ws, Envelope("METRICS_UPDATE", null, result.DeepClone().AsObject()), ct);
                     break;
                 case "GET_SYSTEM_INFO": result = Machine.SystemInfo(); break;
@@ -232,7 +242,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
     async Task SendMetricsAsync(ClientWebSocket ws, CancellationToken ct)
     {
         _nextMetrics = DateTime.UtcNow + MetricsEvery;
-        await SendAsync(ws, Envelope("METRICS_UPDATE", null, await Machine.MetricsAsync()), ct);
+        await SendAsync(ws, Envelope("METRICS_UPDATE", null, await Metrics()), ct);
     }
 
     /// <summary>Re-locks Windows whenever it gets unlocked while the phone keeps it locked.</summary>
@@ -283,6 +293,10 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
     static JsonObject Merge(JsonObject a, JsonObject b) { foreach (var (k, v) in b) a[k] = v?.DeepClone(); return a; }
 
     Task SendAsync(ClientWebSocket ws, string json, CancellationToken ct) => SendRawAsync(ws, json, ct);
+
+    static readonly TimeSpan SlowRead = TimeSpan.FromSeconds(15);
+    /// <summary>Sensors, WMI and drives can hang on some PCs: read them off this thread, with a time limit.</summary>
+    static Task<JsonObject> Metrics() => Task.Run(Machine.MetricsAsync).WaitAsync(SlowRead);
 
     async Task SendRawAsync(ClientWebSocket ws, string text, CancellationToken ct)
     {
