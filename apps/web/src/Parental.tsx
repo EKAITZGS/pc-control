@@ -53,6 +53,14 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
   }, [id]);
   // Only today unless the week is asked for: less to download each time.
   useEffect(() => { if (!group) api<UsageRow[]>(`/api/devices/${id}/usage?days=${week ? 7 : 1}`).then(setUsage).catch(() => {}); }, [id, week]);
+  // A group: today's usage of each of its PCs, so a classroom or office sees at a glance who is playing.
+  const members = group ? data.devices.filter((d) => d.group_id === group.id) : [];
+  const [perPc, setPerPc] = useState<Record<string, UsageRow[]>>({});
+  const groupTracking = !!s?.tracking && !!group;
+  useEffect(() => {
+    if (!groupTracking) return;
+    members.forEach((d) => api<UsageRow[]>(`/api/devices/${d.id}/usage?days=1`).then((r) => setPerPc((x) => ({ ...x, [d.id]: r }))).catch(() => {}));
+  }, [id, members.length, groupTracking]);
 
   if (!device) return <><Header title={title} back /><div className="card empty"><p>Ese ordenador no existe.</p></div></>;
   if (!s) return <><Header title={title} back sub={device.name} /><div className="apps-loading"><span className="spinner" /> Cargando…</div></>;
@@ -194,7 +202,22 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
       {(!group || !s.tracking) && <h2 className="section-title">{group ? "Registro" : "Hoy"}</h2>}
       {!s.tracking ? <div className="card settings-list"><Row icon={<Gamepad2 size={22} />} title="Registrar apps y juegos" sub="Actívalo para ver el tiempo de uso, poner límites y recibir avisos de juego.">
         <Toggle on={false} label="Registrar apps y juegos" onChange={() => toggle("tracking", "Registrar apps y juegos", true)} /></Row></div>
-        : !group && (
+        : group ? (
+          <div className="card usage-card">
+            <h3>Hoy en cada ordenador</h3>
+            {members.length === 0 ? <p className="muted small">No hay ordenadores en este grupo.</p> : (
+              <ul className="usage-list">{members.map((d) => {
+                const r = (perPc[d.id] ?? []).filter((u) => u.day === today), top = r[0];
+                const g = r.filter(isGame).reduce((a, u) => a + u.minutes, 0), all = r.reduce((a, u) => a + u.minutes, 0);
+                return <li key={d.id}><a href={`#/parental/${d.id}`}>
+                  {g > 0 ? <Gamepad2 size={18} className="accent" /> : <span className="dot-space" />}
+                  <span className="grow">{d.name}{top && <small className="muted"> · {top.app}</small>}</span>
+                  <span className="muted">{all ? `${hm(all)}${g ? ` (${hm(g)} jugando)` : ""}` : "Sin uso"}</span></a></li>;
+              })}</ul>
+            )}
+            <small className="muted">Toca un ordenador para ver el detalle y marcar qué cuenta como juego.</small>
+          </div>
+        ) : (
           <div className="card usage-card">
             <div className="usage-totals"><div><span className="muted">Uso total</span><strong>{hm(todayTotal)}</strong></div>
               <div><span className="muted">Jugando</span><strong>{hm(todayGames)}{s.daily_game_limit ? <small className="muted"> / {hm(s.daily_game_limit)}</small> : null}</strong></div></div>

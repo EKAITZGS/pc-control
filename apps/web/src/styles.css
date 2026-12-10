@@ -510,7 +510,7 @@ ul.card.apps-list { padding: 4px 16px; }
 .usage-week .bars span.g { background: var(--green); }
 .usage-week small { font-size: 11px; color: var(--muted); text-transform: uppercase; }
 .usage-list { list-style: none; margin: 12px 0 8px; padding: 0; }
-.usage-list button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; text-align: left; border-bottom: 1px solid var(--border); }
+.usage-list button, .usage-list a { color: inherit; text-decoration: none; display: flex; align-items: center; gap: 10px; width: 100%; min-height: 44px; text-align: left; border-bottom: 1px solid var(--border); }
 .dot-space { width: 18px; }
 .notes-list { list-style: none; padding: 4px 14px; }
 .notes-list li { display: flex; flex-direction: column; gap: 2px; padding: 12px 0; border-bottom: 1px solid var(--border); }

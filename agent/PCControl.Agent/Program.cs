@@ -185,6 +185,7 @@ static async Task<int> SetupAsync(string api)
         if (started is not (0 or 1056)) // 1056 = already running
             return Pause($"El servicio no ha arrancado (error {started}). Reinicia el PC.", 1);
         Console.WriteLine("\nListo. El agente funciona en segundo plano; ya puedes cerrar esta ventana.\nPulsa Enter para salir.");
+        DeleteDownloadOnExit();
         await (read ?? Task.Run(Console.ReadLine)); // reuse a pending read, if any, so Enter is not eaten twice
         return 0;
     }
@@ -231,6 +232,22 @@ static bool Install()
     Sc($"failure {ServiceName} reset= 86400 actions= restart/5000/restart/30000/restart/60000", quiet: true);
     if (Identity.LoadConfig() is not null) Sc($"start {ServiceName}", quiet: true);
     return false;
+}
+
+// The downloaded copy in Downloads shows up in Windows search as an app; the service runs from Program Files.
+// A running exe can't delete itself, so a hidden PowerShell waits for this window to close (Enter or X) and removes it.
+static void DeleteDownloadOnExit()
+{
+    var self = Environment.ProcessPath!;
+    var installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PCControl", "PCControl.Agent.exe");
+    if (string.Equals(self, installed, StringComparison.OrdinalIgnoreCase)) return;
+    var cmd = $"Wait-Process -Id {Environment.ProcessId} -ErrorAction SilentlyContinue; Remove-Item -LiteralPath '{self.Replace("'", "''")}' -Force";
+    try
+    {
+        Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -WindowStyle Hidden -Command \"{cmd}\"")
+            { UseShellExecute = false, CreateNoWindow = true })?.Dispose();
+    }
+    catch { /* only tidiness: the agent is installed either way */ }
 }
 
 static void StopService()
