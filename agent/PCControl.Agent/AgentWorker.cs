@@ -23,6 +23,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
     DateTime _lastUnlockEvent = DateTime.MinValue;
     int _tick;
     readonly long _startedAwake = Gap.Now().Awake; // for Gap: was this process running during a disconnection?
+    long _linkAwake = Gap.Now().Awake;           // last server traffic, in awake seconds (sleep does not count)
     DateTime _watchUntil, _nextMetrics;          // metrics are only sent while someone has this PC open in the app
 
     protected override async Task ExecuteAsync(CancellationToken stop)
@@ -36,6 +37,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
         {
             _ = Task.Run(() => Updater.LoopAsync(log, stop), stop);
             _ = Task.Run(() => GuardLoopAsync(stop), stop);
+            new Thread(SelfCheck) { IsBackground = true, Name = "SelfCheck" }.Start();
         }
         // Live screen frames go out on whatever connection is open; dropped while offline (the server stops it anyway).
         _liveStream = new LiveStream(async frame =>
@@ -68,6 +70,21 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
             log.LogInformation("Reconnecting in {Seconds:F0}s", delay.TotalSeconds);
             try { await Task.Delay(delay, stop); } catch (OperationCanceledException) { break; }
             backoff = backoff >= 300 ? 300 : Math.Min(backoff * 2, 60);
+        }
+    }
+
+    /// <summary>
+    /// Last resort, on its own thread so a stuck thread pool cannot stop it: 15 awake minutes without the server
+    /// means something in here is hung. Crash on purpose; Windows restarts the service (failure actions + watchdog task).
+    /// </summary>
+    void SelfCheck()
+    {
+        while (true)
+        {
+            Thread.Sleep(TimeSpan.FromMinutes(1));
+            Gap.StillAlive();
+            var silent = Gap.Now().Awake - Interlocked.Read(ref _linkAwake);
+            if (silent > 15 * 60) Environment.FailFast($"PC CONTROL: no contact with the server for {silent / 60} min; restarting the agent.");
         }
     }
 
@@ -173,6 +190,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
                 var text = await ReceiveTextAsync(ws, buf, conn.Token);
                 if (text is null) break;
                 lastAck = DateTime.UtcNow; // any server traffic proves the link is alive
+                Interlocked.Exchange(ref _linkAwake, Gap.Now().Awake);
                 if (lastAck - saved > HeartbeatEvery) { Gap.Save(); saved = lastAck; }
                 if (text == HeartbeatAck) continue;
                 _ = HandleAsync(ws, text, conn.Token); // commands run off the receive loop
