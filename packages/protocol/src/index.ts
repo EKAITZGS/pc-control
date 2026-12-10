@@ -24,7 +24,7 @@ export const AGENT_MESSAGE_TYPES = [
   "ACTIVITY", "EVENT",
 ] as const;
 /** EVENT kinds an agent may report. */
-export const AGENT_EVENTS = ["UNLOCK_ATTEMPT", "GAME_BLOCKED", "BROWSER_BLOCKED", "AGENT_STOPPED"] as const;
+export const AGENT_EVENTS = ["UNLOCK_ATTEMPT", "GAME_BLOCKED", "BROWSER_BLOCKED", "AGENT_STOPPED", "AGENT_GAP"] as const;
 
 /** Server → agent: what the agent must enforce. Sent on connect and whenever it changes. */
 export type AgentPolicy = { lock: boolean; reason: "MANUAL" | "SCHEDULE" | null; tracking: boolean;
@@ -129,6 +129,9 @@ export function validateAgentMessage(raw: string, deviceId: string, now = Date.n
   } else if (type === "EVENT") {
     if (!AGENT_EVENTS.includes(p.kind as (typeof AGENT_EVENTS)[number])) return { ok: false, error: "BAD_PAYLOAD" };
     if (p.app != null && (typeof p.app !== "string" || p.app.length > 120)) return { ok: false, error: "BAD_PAYLOAD" };
+    // AGENT_GAP: minutes the PC was awake without the agent connected; down = the agent itself was not running.
+    if (p.kind === "AGENT_GAP" && (!Number.isInteger(p.minutes) || (p.minutes as number) < 1 || (p.minutes as number) > 525_600 || typeof p.down !== "boolean"))
+      return { ok: false, error: "BAD_PAYLOAD" };
   } else if (type.startsWith("COMMAND_")) {
     if (!isUuid(m.command_id)) return { ok: false, error: "BAD_COMMAND_ID" };
     if (type === "COMMAND_FAILED" && (typeof p.error !== "string" || p.error.length > 500))

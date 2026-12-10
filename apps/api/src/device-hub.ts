@@ -201,6 +201,7 @@ export class DeviceHub extends DurableObject<PushEnv> {
       const name = st.devices?.name ?? "el PC";
       // Someone stopped the service with the PC on; the alarm alerts if it is still off 3 min later.
       if (msg.payload.kind === "AGENT_STOPPED") await this.ctx.storage.put("stoppedByHand", true);
+      if (msg.payload.kind === "AGENT_GAP") await this.onGap(st.user_id, deviceId, name, msg.payload.minutes as number, msg.payload.down === true);
       if (msg.payload.kind === "UNLOCK_ATTEMPT" && st.notify_unlock_attempt)
         await notify(this.env, st.user_id, deviceId, "Intento de desbloqueo", `Han intentado desbloquear ${name} mientras estaba bloqueado.`);
       if (msg.payload.kind === "GAME_BLOCKED") {
@@ -283,6 +284,7 @@ export class DeviceHub extends DurableObject<PushEnv> {
         const st = await this.settings(deviceId);
         if (await this.ctx.storage.get("stoppedByHand")) { // always on: nobody should switch it off unnoticed
           await this.ctx.storage.delete("stoppedByHand");
+          await this.ctx.storage.put("stopAlertAt", Date.now());
           if (st) await notify(this.env, st.user_id, deviceId, "PC CONTROL desactivado",
             `Han parado PC CONTROL en ${st.devices?.name ?? "el PC"} con el PC encendido. Mientras siga parado no se aplican bloqueos ni horarios.`);
         } else if (st?.notify_power_off) await notify(this.env, st.user_id, deviceId, "PC apagado", `${st.devices?.name ?? "El PC"} se ha apagado o se ha quedado sin conexión.`);
@@ -424,6 +426,16 @@ export class DeviceHub extends DurableObject<PushEnv> {
     const rows = this.ctx.storage.sql.exec("SELECT day, exe, app, game, minutes FROM usage ORDER BY day DESC, minutes DESC").toArray();
     const keep = new Set([...new Set(rows.map((r) => r.day as string))].slice(0, Math.min(Math.max(1, Math.floor(days)), 35)));
     return rows.filter((r) => keep.has(r.day as string));
+  }
+
+  /** Back after time with the PC awake (sleep and shutdowns never count): killed, disabled, or cut off from the network. */
+  private async onGap(userId: string, deviceId: string, name: string, minutes: number, down: boolean) {
+    const stopAt = await this.ctx.storage.get<number>("stopAlertAt");
+    await this.ctx.storage.delete("stopAlertAt");
+    if (stopAt && Date.now() - stopAt < (minutes + 5) * 60_000) return; // already told: "PC CONTROL desactivado"
+    await notify(this.env, userId, deviceId, "Posible manipulación",
+      down ? `PC CONTROL estuvo parado ${minutes} min en ${name} con el PC encendido. Puede que alguien lo cerrara o lo desactivara.`
+        : `${name} estuvo ${minutes} min sin conectar con el PC encendido: sin Internet o con la conexión bloqueada.`);
   }
 
   /** A live agent while marked offline: a late close of the old socket (e.g. both racing during a deploy) won. Undo it. */

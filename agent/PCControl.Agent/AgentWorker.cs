@@ -22,6 +22,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
     volatile ClientWebSocket? _live;           // current connection, for events raised outside it
     DateTime _lastUnlockEvent = DateTime.MinValue;
     int _tick;
+    readonly long _startedAwake = Gap.Now().Awake; // for Gap: was this process running during a disconnection?
     DateTime _watchUntil, _nextMetrics;          // metrics are only sent while someone has this PC open in the app
 
     protected override async Task ExecuteAsync(CancellationToken stop)
@@ -31,7 +32,11 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
         _cfg = cfg;
         using var key = Identity.LoadKey();
         _ = Task.Run(() => LockLoopAsync(stop), stop); // enforced even while offline
-        if (WindowsServiceHelpers.IsWindowsService()) _ = Task.Run(() => Updater.LoopAsync(log, stop), stop); // not from a debug console
+        if (WindowsServiceHelpers.IsWindowsService()) // not from a debug console
+        {
+            _ = Task.Run(() => Updater.LoopAsync(log, stop), stop);
+            _ = Task.Run(() => GuardLoopAsync(stop), stop);
+        }
         // Live screen frames go out on whatever connection is open; dropped while offline (the server stops it anyway).
         _liveStream = new LiveStream(async frame =>
         {
@@ -47,15 +52,10 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
             var connectedAt = DateTime.UtcNow;
             try
             {
-                if (await RunConnectionAsync(key, stop))
-                {
-                    log.LogError("This PC was unlinked from its account. Identity deleted; pair again to reconnect.");
-                    Identity.Delete();
-                    app.StopApplication(); // clean exit: the service stops instead of retrying with a revoked key
-                    return;
-                }
+                if (await RunConnectionAsync(key, stop)) { Unlinked(); return; }
             }
             catch (OperationCanceledException) when (stop.IsCancellationRequested) { break; }
+            catch (WebSocketException ex) when (ex.Data["revoked"] is true) { Unlinked(); return; } // unlinked while this PC was off
             catch (WebSocketException ex) when (ex.Data["status"] is 401)
             {
                 // Revoked credential or clock skew > 60 s: retrying every minute would only hammer the API.
@@ -68,6 +68,27 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
             log.LogInformation("Reconnecting in {Seconds:F0}s", delay.TotalSeconds);
             try { await Task.Delay(delay, stop); } catch (OperationCanceledException) { break; }
             backoff = backoff >= 300 ? 300 : Math.Min(backoff * 2, 60);
+        }
+    }
+
+    void Unlinked()
+    {
+        log.LogError("This PC was unlinked from its account. Identity deleted; pair again to reconnect.");
+        if (WindowsServiceHelpers.IsWindowsService()) Guard.Release(); // administrators may uninstall or re-pair it now
+        Identity.Delete();
+        app.StopApplication(); // clean exit: the service stops instead of retrying with a revoked key
+    }
+
+    /// <summary>Puts back the watchdog task, the automatic start and the permissions whenever one goes missing.</summary>
+    async Task GuardLoopAsync(CancellationToken stop)
+    {
+        Guard.Protect();
+        while (!stop.IsCancellationRequested)
+        {
+            try { await Task.Delay(TimeSpan.FromMinutes(1), stop); } catch (OperationCanceledException) { return; }
+            if (Guard.Intact()) continue;
+            log.LogWarning("Watchdog task or automatic start was removed; restoring them");
+            Guard.Protect();
         }
     }
 
@@ -98,7 +119,12 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
         using var connectTimeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
         connectTimeout.CancelAfter(TimeSpan.FromSeconds(20));
         try { await ws.ConnectAsync(url, connectTimeout.Token); }
-        catch (WebSocketException ex) { ex.Data["status"] = (int)ws.HttpStatusCode; throw; }
+        catch (WebSocketException ex)
+        {
+            ex.Data["status"] = (int)ws.HttpStatusCode;
+            ex.Data["revoked"] = ws.HttpResponseHeaders?.ContainsKey("X-Revoked") == true;
+            throw;
+        }
         log.LogInformation("Connected to {Url} as {Device}", url, _cfg.DeviceId);
         _live = ws;
 
@@ -115,6 +141,10 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
         }, conn.Token);
         var info = await Task.Run(() => new JsonObject { ["system_info"] = Machine.SystemInfo() }).WaitAsync(SlowRead, conn.Token);
         await SendAsync(ws, Envelope("STATUS_UPDATE", null, Merge(await Metrics(), info)), conn.Token);
+        if (Gap.Check(_startedAwake) is { } gap) // only after a sent message proves the link works
+            await SendAsync(ws, Envelope("EVENT", null, new JsonObject { ["kind"] = "AGENT_GAP", ["minutes"] = gap.Minutes, ["down"] = gap.Down }), conn.Token);
+        Gap.Save();
+        var saved = DateTime.UtcNow;
 
         var timers = Task.Run(async () =>
         {
@@ -143,6 +173,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
                 var text = await ReceiveTextAsync(ws, buf, conn.Token);
                 if (text is null) break;
                 lastAck = DateTime.UtcNow; // any server traffic proves the link is alive
+                if (lastAck - saved > HeartbeatEvery) { Gap.Save(); saved = lastAck; }
                 if (text == HeartbeatAck) continue;
                 _ = HandleAsync(ws, text, conn.Token); // commands run off the receive loop
             }

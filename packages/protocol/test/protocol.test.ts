@@ -71,6 +71,10 @@ describe("validateAgentMessage", () => {
     expect(validateAgentMessage(msg({ type: "EVENT", command_id: null, payload: { kind: "GAME_BLOCKED", app: "Fortnite" } }), DEV).ok).toBe(true);
     expect(validateAgentMessage(msg({ type: "EVENT", command_id: null, payload: { kind: "GAME_BLOCKED", app: 5 } }), DEV).ok).toBe(false);
     expect(validateAgentMessage(msg({ type: "EVENT", command_id: null, payload: { kind: "BROWSER_BLOCKED", app: "Opera" } }), DEV).ok).toBe(true);
+    const gap = (payload: object) => validateAgentMessage(msg({ type: "EVENT", command_id: null, payload: { kind: "AGENT_GAP", ...payload } }), DEV).ok;
+    expect(gap({ minutes: 12, down: true })).toBe(true);
+    expect(gap({ minutes: 12 })).toBe(false);
+    expect(gap({ minutes: 1.5, down: false })).toBe(false);
   });
   it("whitelists operations", () => {
     expect(isOperation("SHUTDOWN")).toBe(true);

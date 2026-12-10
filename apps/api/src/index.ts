@@ -94,10 +94,12 @@ async function route(req: Request, env: Env): Promise<Response> {
     const nonce = req.headers.get("X-Nonce") ?? "";
     const sig = req.headers.get("X-Signature") ?? "";
     if (!isUuid(deviceId)) return err(401, "UNAUTHORIZED");
-    // Only non-revoked credentials (unlink_device revokes them).
-    const res = await db(env, `device_credentials?device_id=eq.${deviceId}&revoked_at=is.null&select=public_key`);
-    const cred = res.ok ? ((await res.json()) as { public_key: string }[])[0] : undefined;
+    // Only non-revoked credentials (unlink_device revokes them). A PC unlinked while it was off still signs with its old key:
+    // tell it (X-Revoked) so it stops for good and lets administrators uninstall it, instead of retrying forever.
+    const res = await db(env, `device_credentials?device_id=eq.${deviceId}&select=public_key,revoked_at&order=revoked_at.desc.nullsfirst&limit=1`);
+    const cred = res.ok ? ((await res.json()) as { public_key: string; revoked_at: string | null }[])[0] : undefined;
     if (!cred || !(await verifyAgentSignature(cred.public_key, deviceId, ts, nonce, sig))) return err(401, "UNAUTHORIZED");
+    if (cred.revoked_at) return Response.json({ error: "REVOKED" }, { status: 401, headers: { "X-Revoked": "1" } });
     return hub(env, deviceId).fetch("https://hub/connect", {
       headers: { Upgrade: "websocket", "X-Device-Id": deviceId, "X-Nonce": nonce },
     });

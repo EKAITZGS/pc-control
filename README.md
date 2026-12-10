@@ -19,7 +19,7 @@ apps/web/            (fase 4) PWA
 1. Abre https://pc-control-api.ekaitzmartinezm.workers.dev en el móvil, crea tu cuenta y confirma el correo. En el navegador: *Añadir a pantalla de inicio*.
 2. Descarga `PCControl.Agent.exe` (GitHub → Releases) en el PC con Windows 11.
 3. En la app: **Añadir** → **Generar código**. En el PC, **doble clic** en el exe, acepta el permiso de administrador y escribe el código. Se instala como servicio; para actualizar, doble clic en el exe nuevo.
-4. El PC aparece en la app. Desinstalar (terminal de administrador): `& "C:\Program Files\PCControl\PCControl.Agent.exe" uninstall`.
+4. El PC aparece en la app. Desinstalar: primero **Desvincular** en la app (menú del ordenador); después, en un terminal de administrador: `& "C:\Program Files\PCControl\PCControl.Agent.exe" uninstall`.
 
 Para usar otra API (desarrollo): `.\PCControl.Agent.exe setup --api http://localhost:8787`.
 
@@ -45,7 +45,7 @@ where user_id = (select id from auth.users where email = 'CORREO_DE_LA_CUENTA');
 - **Grupos (aulas):** pestaña «Grupos». Órdenes y ajustes comunes; un PC que entra toma los ajustes del grupo.
 - **Código del aula:** dentro de un grupo, un código para hasta 100 PCs, válido 8 horas y anulable. Los PCs entran en el grupo con sus ajustes.
 - **Cuenta de centro:** se solicita en Perfil y la acepta o rechaza el propietario (pestaña Alertas, con aviso en su móvil), que fija el límite de ordenadores. El propietario se da de alta una vez en SQL: `insert into public.app_admins select id from auth.users where email = 'CORREO';`
-- **Agente protegido en los PCs del centro:** corre como servicio de Windows (SYSTEM) desde `Program Files`. Los permisos del servicio solo dejan pararlo, cambiarlo o borrarlo a SYSTEM y Administradores; una cuenta estándar (alumno) solo puede verlo. Sigue apareciendo en Servicios, no está oculto. Un administrador lo quita con `PCControl.Agent.exe uninstall` desde un terminal de administrador (o `sc stop`/`sc delete PCControlAgent`). Requisito: las cuentas de los alumnos deben ser estándar, no administrador.
+- **Agente protegido en los PCs del centro:** corre como servicio de Windows (SYSTEM) desde `Program Files`. Mientras el PC está vinculado, solo SYSTEM puede pararlo, desactivarlo o cambiar sus permisos; ni una cuenta estándar ni un administrador pueden con `sc`, Servicios o el desinstalador. Una tarea programada de SYSTEM lo vuelve a activar y arrancar cada minuto, y el propio agente vuelve a crear esa tarea si la borran. Para quitarlo: Desvincular en la app (el agente devuelve el control a los administradores, aunque el PC estuviera apagado al desvincularlo) y luego `uninstall`. **Un administrador decidido puede pararlo igualmente** (es su PC); por eso, si el agente vuelve tras estar parado 3 min o sin conexión 10 min con el PC encendido (el reposo y los apagados no cuentan), el dueño recibe la alerta «Posible manipulación».
 - **QR:** la invitación de profesor muestra un QR con un enlace que abre la app con el código ya escrito; el código del aula muestra un QR con el código en texto.
 - **Profesores:** el centro aprobado crea una invitación en Perfil (un solo uso, 48 h); el profesor la escribe en su Perfil con una cuenta sin ordenadores. Ve los PCs, las aulas y las alertas, envía órdenes y cambia ajustes; no vincula, desvincula ni gestiona grupos.
 - **Reposo:** desde el agente 0.13.0 el PC solo envía métricas mientras alguien lo tiene abierto, y actividad solo si tiene registro, horarios o aviso de noche.

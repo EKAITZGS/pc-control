@@ -4,20 +4,15 @@ using System.Security.Principal;
 using System.Text;
 using Microsoft.Extensions.Hosting.WindowsServices;
 using PCControl.Agent;
+using static PCControl.Agent.Guard;
 
 // PCControl.Agent.exe (double click)            → setup: ask for admin rights, install, ask for the pairing code
 // PCControl.Agent.exe pair <CODE> [--api <URL>] → create identity and link this PC to an account
 // PCControl.Agent.exe install | uninstall | status | run (console, for debugging)
 // The Windows service starts the exe without arguments and goes straight to "run".
-const string ServiceName = "PCControlAgent";
-// Service permissions: SYSTEM and Administrators control it; any other signed-in user (a student's standard account)
-// may only see it. Without this a standard user cannot stop, change or delete it either; this pins it down explicitly.
-// Administrators may see and start it but not stop, disable or delete it from Services: it stays on whoever signs in.
-// Only `uninstall` (and our own install/update) widens the permissions first (AdminSddl), then stops it.
-const string ServiceSddl = "D:(A;;CCLCSWLOCRRC;;;AU)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;SY)(A;;CCLCSWRPLOCRRCWD;;;BA)";
-const string AdminSddl = "D:(A;;CCLCSWLOCRRC;;;AU)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)";
-// Every 5 min as SYSTEM: starts the service again if anything stopped it.
-const string WatchdogTask = "PCControl Watchdog";
+// Service permissions and the watchdog live in Guard: while linked only SYSTEM can stop, disable or reconfigure it.
+// So a linked PC is reinstalled, re-paired or uninstalled only after unlinking it in the app (or by our own SYSTEM updater).
+const string Linked = "Este PC está vinculado a una cuenta de PC CONTROL. Para reinstalarlo, quitarlo o vincularlo a otra cuenta, primero desvincúlalo desde la app (menú del ordenador → Desvincular).";
 const string DefaultApi = "https://pc-control-api.ekaitzmartinezm.workers.dev";
 
 var apiArg = args.SkipWhile(a => a != "--api").Skip(1).FirstOrDefault();
@@ -30,6 +25,7 @@ switch (args.FirstOrDefault()?.ToLowerInvariant() ?? (WindowsServiceHelpers.IsWi
 
     case "pair":
         RequireAdmin();
+        if (Identity.LoadConfig() is not null) return Fail(Linked);
         if (args.Length < 2) return Fail("Usage: PCControl.Agent.exe pair <CODE> [--api <URL>]");
         var cfg = await Identity.PairAsync(api, args[1]);
         Console.WriteLine($"Paired. Device id: {cfg.DeviceId}");
@@ -73,12 +69,14 @@ switch (args.FirstOrDefault()?.ToLowerInvariant() ?? (WindowsServiceHelpers.IsWi
 
     case "install":
         RequireAdmin();
+        if (Identity.LoadConfig() is not null && !IsSystem) return Fail(Linked); // the updater runs this as SYSTEM
         if (Install()) Console.WriteLine($"Updated to {Machine.AgentVersion}.");
         else if (Identity.LoadConfig() is null) Console.WriteLine("Installed. Now run: PCControl.Agent.exe pair <CODE>");
         return 0;
 
     case "uninstall":
         RequireAdmin();
+        if (Identity.LoadConfig() is not null) return Fail(Linked);
         Sc($"/delete /tn \"{WatchdogTask}\" /f", ignoreErrors: true, tool: "schtasks.exe");
         Sc($"sdset {ServiceName} {AdminSddl}", ignoreErrors: true);
         Sc($"stop {ServiceName}", ignoreErrors: true);
@@ -89,6 +87,10 @@ switch (args.FirstOrDefault()?.ToLowerInvariant() ?? (WindowsServiceHelpers.IsWi
         try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); }
         catch (Exception ex) { Console.Error.WriteLine($"Could not remove {dir}: {ex.Message}"); }
         Console.WriteLine("Uninstalled and identity deleted.");
+        return 0;
+
+    case "selftest":
+        Gap.SelfTest();
         return 0;
 
     case "status":
@@ -139,7 +141,9 @@ static async Task<int> SetupAsync(string api)
     }
     try
     {
-        Console.WriteLine($"PC CONTROL {Machine.AgentVersion}\n\nInstalando…");
+        Console.WriteLine($"PC CONTROL {Machine.AgentVersion}\n");
+        if (Identity.LoadConfig() is not null) return Pause($"{Linked}\nSe actualiza solo; no hace falta instalarlo otra vez.", 0);
+        Console.WriteLine("Instalando…");
         Install();
         var paired = Identity.LoadConfig() is not null;
         Console.WriteLine("Instalado.\n");
@@ -228,22 +232,15 @@ static bool Install()
     if (upgrading)
     {
         Sc($"config {ServiceName} {binPath}", quiet: true);
-        Sc($"sdset {ServiceName} {ServiceSddl}", quiet: true); // installs from older versions get the protected permissions too
-        Sc($"start {ServiceName}", ignoreErrors: true, quiet: true);
-        Watchdog();
+        Sc($"start {ServiceName}", ignoreErrors: true, quiet: true); // a linked service protects itself again (Guard.Protect)
         return true;
     }
     Sc($"create {ServiceName} {binPath} start= delayed-auto DisplayName= \"PC CONTROL Agent\"", quiet: true);
-    Sc($"sdset {ServiceName} {ServiceSddl}", quiet: true);
     Sc($"description {ServiceName} \"Remote power control and monitoring for PC CONTROL.\"", quiet: true);
     Sc($"failure {ServiceName} reset= 86400 actions= restart/5000/restart/30000/restart/60000", quiet: true);
     if (Identity.LoadConfig() is not null) Sc($"start {ServiceName}", quiet: true);
-    Watchdog();
     return false;
 }
-
-static void Watchdog() =>
-    Sc($"/create /tn \"{WatchdogTask}\" /ru SYSTEM /rl HIGHEST /sc minute /mo 5 /tr \"sc.exe start {ServiceName}\" /f", ignoreErrors: true, quiet: true, tool: "schtasks.exe");
 
 // The downloaded copy in Downloads shows up in Windows search as an app; the service runs from Program Files.
 // A running exe can't delete itself, so a hidden PowerShell waits for this window to close (Enter or X) and removes it.
@@ -263,7 +260,9 @@ static void DeleteDownloadOnExit()
 
 static void StopService()
 {
-    Sc($"sdset {ServiceName} {AdminSddl}", ignoreErrors: true, quiet: true); // the protected permissions forbid stopping, even to admins
+    // Only SYSTEM (the updater) or an unlinked install gets this far; the watchdog would restart it mid-copy.
+    Sc($"/delete /tn \"{WatchdogTask}\" /f", ignoreErrors: true, quiet: true, tool: "schtasks.exe");
+    Sc($"sdset {ServiceName} {AdminSddl}", ignoreErrors: true, quiet: true);
     Sc($"stop {ServiceName}", ignoreErrors: true, quiet: true);
     for (int i = 0; i < 40; i++) // wait up to 20 s for the process to release the exe
     {
@@ -292,7 +291,6 @@ static void RestartIfInstalled()
     if (Sc($"query {ServiceName}", ignoreErrors: true, quiet: true) != 0) return;
     StopService();
     Sc($"start {ServiceName}", ignoreErrors: true, quiet: true);
-    Sc($"sdset {ServiceName} {ServiceSddl}", ignoreErrors: true, quiet: true);
 }
 
 static int Sc(string arguments, bool ignoreErrors = false, bool quiet = false, string tool = "sc.exe")

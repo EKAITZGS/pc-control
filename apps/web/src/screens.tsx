@@ -682,7 +682,7 @@ function DeviceMenu({ t, step, device, groups, shares, onClose, go, reload }: { 
       )}
       {step === "unlink" && (
         <>
-          <p className="muted">El agente perderá el acceso, se detendrá y sus automatizaciones se desactivarán. Para volver a usarlo habrá que vincularlo de nuevo.</p>
+          <p className="muted">El agente perderá el acceso, se detendrá y sus automatizaciones se desactivarán. Para volver a usarlo habrá que vincularlo de nuevo. Mientras esté vinculado no se puede desinstalar ni parar desde el propio PC.</p>
           <button className="btn danger-fill" onClick={unlink}>Desvincular</button>
           <button className="btn" onClick={onClose}>Cancelar</button>
         </>
