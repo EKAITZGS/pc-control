@@ -98,8 +98,8 @@ public static class Service
 
     static void StopService()
     {
-        // Only SYSTEM (the updater) or an unlinked install gets this far; the watchdog would restart it mid-copy.
-        Sc($"/delete /tn \"{WatchdogTask}\" /f", ignoreErrors: true, quiet: true, tool: "schtasks.exe");
+        // Only SYSTEM (the updater) or an unlinked install gets this far. The watchdog task stays: if this installer dies,
+        // it starts the service again within a minute. Should it start the old exe mid-copy, the copy fails and the next check retries.
         Sc($"sdset {ServiceName} {AdminSddl}", ignoreErrors: true, quiet: true);
         Sc($"stop {ServiceName}", ignoreErrors: true, quiet: true);
         for (int i = 0; i < 40; i++) // wait up to 20 s for the process to release the exe
