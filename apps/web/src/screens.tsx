@@ -353,7 +353,9 @@ function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: 
     try {
       const c = await runCommand(device.id, "UPDATE_AGENT");
       const r = c.result as { latest?: string | null; updating?: boolean } | null;
-      setUpd(c.status !== "COMPLETED" ? errText(c.error) || "Sin respuesta del ordenador"
+      // Agents before 0.19.4 don't know this order; every agent looks for updates 2 minutes after starting.
+      setUpd(c.error === "OPERATION_NOT_ALLOWED" ? "Su agente es anterior a este botón. Reinicia el PC (Resumen → Reiniciar) y se actualizará solo en unos 5 minutos."
+        : c.status !== "COMPLETED" ? errText(c.error) || "Sin respuesta del ordenador"
         : r?.updating ? `Actualizando${r.latest ? ` a v${r.latest}` : ""}: se desconecta un minuto y vuelve solo.` : "Ya tiene la última versión.");
     } catch (e) { setUpd(errText((e as Error).message)); }
   }

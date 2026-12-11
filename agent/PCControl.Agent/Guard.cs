@@ -17,6 +17,8 @@ public static class Guard
     // Not linked (fresh install, or unlinked from the app): administrators may update or uninstall it.
     public const string AdminSddl = "D:(A;;CCLCSWLOCRRC;;;AU)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;SY)(A;;CCDCLCSWRPWPDTLOCRSDRCWDWO;;;BA)";
 
+    static string InstallDir => Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PCControl");
+
     /// <summary>Every minute as SYSTEM: re-enables the service if someone disabled it, and starts it if it is stopped.</summary>
     public static void Watchdog() =>
         Run("schtasks.exe", $"/create /tn \"{WatchdogTask}\" /ru SYSTEM /rl HIGHEST /sc minute /mo 1 /tr \"cmd.exe /c sc.exe config {ServiceName} start= delayed-auto & sc.exe start {ServiceName}\" /f");
@@ -28,6 +30,18 @@ public static class Guard
         Run("sc.exe", $"config {ServiceName} start= delayed-auto");
         Run("sc.exe", $"failure {ServiceName} reset= 86400 actions= restart/5000/restart/30000/restart/60000");
         Run("sc.exe", $"sdset {ServiceName} {ServiceSddl}");
+        LockFiles();
+    }
+
+    /// <summary>Lock the program folder so only SYSTEM may change it: an administrator can no longer rename or delete the
+    /// exe, the easy way to break the service (and what left one PC on an orphaned service). Taking ownership still works;
+    /// see the class note on determined admins. Our own updater runs as SYSTEM, so it keeps full control.</summary>
+    static void LockFiles()
+    {
+        // Drop inherited rights, then grant: SYSTEM (S-1-5-18) full; Administrators (S-1-5-32-544) and
+        // Authenticated Users (S-1-5-11) read+execute only. (OI)(CI) so new files under it inherit the same.
+        Run("icacls.exe", $"\"{InstallDir}\" /inheritance:r " +
+            "/grant:r *S-1-5-18:(OI)(CI)F /grant:r *S-1-5-32-544:(OI)(CI)RX /grant:r *S-1-5-11:(OI)(CI)RX");
     }
 
     /// <summary>Cheap registry check (no process spawned): the watchdog task exists and the service is still automatic.</summary>
@@ -44,6 +58,7 @@ public static class Guard
         Run("schtasks.exe", $"/delete /tn \"{WatchdogTask}\" /f");
         Run("sc.exe", $"sdset {ServiceName} {AdminSddl}");
         Run("sc.exe", $"config {ServiceName} start= demand");
+        Run("icacls.exe", $"\"{InstallDir}\" /reset /T /C"); // back to inherited rights so an administrator can uninstall it
     }
 
     public static bool IsSystem => System.Security.Principal.WindowsIdentity.GetCurrent().IsSystem;
