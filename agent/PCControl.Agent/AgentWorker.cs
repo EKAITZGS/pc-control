@@ -222,7 +222,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
             if ((string?)m["type"] == "LIVE")
             {
                 _liveStream?.Handle(m["payload"]?["on"]?.GetValue<bool>() == true, m["payload"]?["restart"]?.GetValue<bool>() == true,
-                    m["payload"]?["audio"]?.GetValue<bool>() == true);
+                    m["payload"]?["audio"]?.GetValue<bool>() == true, m["payload"]?["mic"]?.GetValue<bool>() == true);
                 return;
             }
             if ((string?)m["type"] == "WATCH")

@@ -7,14 +7,14 @@ namespace PCControl.Agent;
 /// <summary>
 /// View-only live screen as H.264, encoded by Windows' own Media Foundation encoder (no extra download).
 /// Helper side (`PCControl.Agent.exe live`, in the user's session): captures the main monitor and writes
-/// frames to stdout as [u32 length LE][u8 flags: 1 = keyframe, 2 = audio (see LoopbackAudio)][payload] until it is killed.
+/// frames to stdout as [u32 length LE][u8 flags: 1 = keyframe, 2 = speaker audio, 4 = mic audio (see LoopbackAudio)][payload] until it is killed.
 /// Service side (<see cref="LiveStream"/>): starts/stops that helper and passes the frames on.
 /// </summary>
 public static unsafe class LiveVideo
 {
     const int Fps = 15, MaxWidth = 1280, Bitrate = 1_500_000, KeyEverySeconds = 2;
 
-    public static int RunHelper(int frames = int.MaxValue, bool audio = false)
+    public static int RunHelper(int frames = int.MaxValue, bool audio = false, bool mic = false)
     {
         SetProcessDpiAwarenessContext(-4); // real pixels
         Check(CoInitializeEx(IntPtr.Zero, 0 /*MTA*/), "CoInitializeEx");
@@ -39,6 +39,11 @@ public static unsafe class LiveVideo
             }
         }
         if (audio) new Thread(() => { try { LoopbackAudio.Run(d => Emit(2, d)); } catch { /* no speakers or stdout closed: video goes on */ } }) { IsBackground = true }.Start();
+        if (mic)
+        {
+            MicIndicator.Show(); // the PC shows a visible "mic is live" banner the whole time it streams
+            new Thread(() => { try { LoopbackAudio.Run(d => Emit(4, d), mic: true); } catch { /* no mic, or stdout closed */ } }) { IsBackground = true }.Start();
+        }
         while (frame < frames)
         {
             cap.GrabNv12(nv12);

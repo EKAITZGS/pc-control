@@ -9,18 +9,18 @@ public sealed class LiveStream(Func<byte[], Task> send, ILogger log) : IDisposab
     readonly Lock gate = new();
     UserSession.Streaming? helper;
     DateTime lastOn;
-    bool withAudio;
+    bool withAudio, withMic;
 
-    public void Handle(bool on, bool restart, bool audio)
+    public void Handle(bool on, bool restart, bool audio, bool mic)
     {
         lock (gate)
         {
             if (!on) { StopLocked("viewers left"); return; }
             lastOn = DateTime.UtcNow;
-            if (helper is not null && !restart && audio == withAudio) return;
+            if (helper is not null && !restart && audio == withAudio && mic == withMic) return;
             StopLocked(null);
-            withAudio = audio;
-            try { helper = UserSession.Start(audio ? "live audio" : "live"); }
+            withAudio = audio; withMic = mic;
+            try { helper = UserSession.Start("live" + (audio ? " audio" : "") + (mic ? " mic" : "")); }
             catch (Exception ex) { log.LogWarning("Live: cannot start ({Message})", ex.Message); return; }
             var h = helper;
             _ = Task.Run(() => PumpAsync(h));

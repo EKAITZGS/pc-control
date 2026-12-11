@@ -7,7 +7,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>PCControl.Agent</AssemblyName>
-    <Version>0.20.0</Version>
+    <Version>0.20.1</Version>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <InvariantGlobalization>true</InvariantGlobalization>
@@ -36,6 +36,6 @@
     <Compile Remove="Linux/**" />
   </ItemGroup>
   <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
-    <Compile Remove="Guard.cs;LiveVideo.cs;LoopbackAudio.cs;Machine.cs;ScreenCapture.cs;Sensors.cs;StartMenu.cs;StopWatcher.cs;UserSession.cs;WebFilter.cs;Service.cs" />
+    <Compile Remove="Guard.cs;LiveVideo.cs;LoopbackAudio.cs;MicIndicator.cs;Machine.cs;ScreenCapture.cs;Sensors.cs;StartMenu.cs;StopWatcher.cs;UserSession.cs;WebFilter.cs;Service.cs" />
   </ItemGroup>
 </Project>

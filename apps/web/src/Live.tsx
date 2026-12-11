@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Maximize2, MousePointer2, Volume2, VolumeX } from "lucide-react";
+import { Maximize2, Mic, MicOff, MousePointer2, Volume2, VolumeX } from "lucide-react";
 import { api, errText } from "./api";
 
 export const liveSupported = typeof window !== "undefined" && "VideoDecoder" in window;
@@ -55,32 +55,33 @@ export function LiveView({ deviceId, name, canControl }: { deviceId: string; nam
   const canvas = useRef<HTMLCanvasElement>(null), wrap = useRef<HTMLDivElement>(null);
   const [live, setLive] = useState(false), [err, setErr] = useState(""), [full, setFull] = useState(false);
   const [attempt, setAttempt] = useState(0), [stats, setStats] = useState<{ fps: number; w: number; h: number } | null>(null);
-  const [control, setControl] = useState(false), [sound, setSound] = useState(false);
-  const soundOn = useRef(false), audio = useRef<AudioContext | undefined>(undefined), playAt = useRef(0);
-  soundOn.current = sound;
+  const [control, setControl] = useState(false), [sound, setSound] = useState(false), [mic, setMic] = useState(false);
+  // flag 2 = what the PC plays (speakers), flag 4 = its microphone. Each stream keeps its own play clock so they don't fight.
+  const soundOn = useRef(false), micOn = useRef(false), audio = useRef<AudioContext | undefined>(undefined), playAt = useRef<Record<number, number>>({});
+  soundOn.current = sound; micOn.current = mic;
 
-  // ---- sound: what the PC is playing. The AudioContext must be created inside the click (autoplay rules, iPhone). ----
-  function toggleSound() {
-    const next = !sound;
+  // The AudioContext must be created inside the click (autoplay rules, iPhone).
+  const toggle = (kind: "AUDIO" | "MIC", next: boolean, setOn: (v: boolean) => void) => {
     if (next && !audio.current) audio.current = new AudioContext();
     if (next) audio.current?.resume().catch(() => {});
-    setSound(next);
+    setOn(next);
     const w = sock.current;
-    if (w?.readyState === WebSocket.OPEN) w.send(JSON.stringify({ t: "AUDIO", on: next }));
-  }
-  const play = (b: Uint8Array) => {
+    if (w?.readyState === WebSocket.OPEN) w.send(JSON.stringify({ t: kind, on: next }));
+  };
+  const play = (flag: number, b: Uint8Array) => {
     const ctx = audio.current;
-    if (!ctx || !soundOn.current) return;
+    if (!ctx || (flag === 2 ? !soundOn.current : !micOn.current)) return;
     const { rate, samples } = pcmChunk(b);
     if (!samples.length) return;
     const now = ctx.currentTime;
-    if (playAt.current < now + 0.05) playAt.current = now + 0.2;  // first chunk or a gap: small cushion against jitter
-    else if (playAt.current > now + 1) return;                   // fell 1 s behind: drop to stay in sync with the picture
+    let at = playAt.current[flag] ?? 0;
+    if (at < now + 0.05) at = now + 0.2;   // first chunk or a gap: small cushion against jitter
+    else if (at > now + 1) return;         // fell 1 s behind: drop to stay in sync with the picture
     const buf = ctx.createBuffer(1, samples.length, rate);
     buf.getChannelData(0).set(samples);
     const src = ctx.createBufferSource();
-    src.buffer = buf; src.connect(ctx.destination); src.start(playAt.current);
-    playAt.current += buf.duration;
+    src.buffer = buf; src.connect(ctx.destination); src.start(at);
+    playAt.current[flag] = at + buf.duration;
   };
   useEffect(() => () => { audio.current?.close().catch(() => {}); }, []);
   const sock = useRef<WebSocket | undefined>(undefined), ctrl = useRef(false), lastMove = useRef(0);
@@ -131,7 +132,7 @@ export function LiveView({ deviceId, name, canControl }: { deviceId: string; nam
     let ws: WebSocket | undefined, dec: VideoDecoder | undefined, closed = false, waitKey = true, frames = 0;
     setErr(""); setLive(false); setStats(null);
     // keeps the PC streaming; with sound on the keep-alive repeats it, so the server never forgets
-    const ping = setInterval(() => ws?.readyState === WebSocket.OPEN && ws.send(soundOn.current ? JSON.stringify({ t: "AUDIO", on: true }) : "ping"), 20_000);
+    const ping = setInterval(() => ws?.readyState === WebSocket.OPEN && ws.send(micOn.current ? JSON.stringify({ t: "MIC", on: true }) : soundOn.current ? JSON.stringify({ t: "AUDIO", on: true }) : "ping"), 20_000);
     const meter = setInterval(() => { const c = canvas.current; if (c && frames) setStats({ fps: frames, w: c.width, h: c.height }); frames = 0; }, 1000);
     const fail = (m: string) => { if (!closed) { setErr(m); setLive(false); setStats(null); } };
     (async () => {
@@ -142,10 +143,10 @@ export function LiveView({ deviceId, name, canControl }: { deviceId: string; nam
         ws.binaryType = "arraybuffer";
         sock.current = ws;
         ws.onclose = () => fail("El directo se ha cortado.");
-        ws.onopen = () => { if (soundOn.current) ws?.send(JSON.stringify({ t: "AUDIO", on: true })); }; // reconnect keeps the sound
+        ws.onopen = () => { if (soundOn.current) ws?.send(JSON.stringify({ t: "AUDIO", on: true })); if (micOn.current) ws?.send(JSON.stringify({ t: "MIC", on: true })); }; // reconnect keeps sound/mic
         ws.onmessage = (e) => {
           const b = new Uint8Array(e.data as ArrayBuffer);
-          if (b[0] === 2) { play(b.subarray(1)); return; }
+          if (b[0] === 2 || b[0] === 4) { play(b[0], b.subarray(1)); return; }
           const key = b[0] === 1, nals = nalUnits(b.subarray(1));
           if (!dec && key) {
             const cfg = configFrom(nals);
@@ -181,11 +182,14 @@ export function LiveView({ deviceId, name, canControl }: { deviceId: string; nam
         {canControl && <button className={`btn small${control ? " primary" : ""}`} disabled={!live}
           onClick={() => { const n = !control; setControl(n); if (n) setTimeout(() => canvas.current?.focus(), 0); }}>
           <MousePointer2 size={16} />{control ? "Dejar de controlar" : "Controlar"}</button>}
-        <button className={`btn small${sound ? " primary" : ""}`} disabled={!live} aria-pressed={sound} onClick={toggleSound}>
+        <button className={`btn small${sound ? " primary" : ""}`} disabled={!live} aria-pressed={sound} onClick={() => toggle("AUDIO", !sound, setSound)}>
           {sound ? <Volume2 size={16} /> : <VolumeX size={16} />}{sound ? "Sonido activado" : "Sonido"}</button>
+        <button className={`btn small${mic ? " primary" : ""}`} disabled={!live} aria-pressed={mic} onClick={() => toggle("MIC", !mic, setMic)}>
+          {mic ? <Mic size={16} /> : <MicOff size={16} />}{mic ? "Micrófono activado" : "Micrófono"}</button>
         <button className="btn small" disabled={!live} onClick={toggleFull}><Maximize2 size={16} />Pantalla completa</button>
       </div>
       {control && <p className="notice">Controlando el PC: tu ratón y teclado van a su pantalla. Pulsa «Dejar de controlar» para soltarlo.</p>}
+      {mic && <p className="notice">Escuchando el micrófono. En la pantalla del PC se muestra un aviso visible mientras esté activo.</p>}
       {err && <p className="notice bad">{err}</p>}
       <div ref={wrap} className={`live-wrap${full ? " live-full" : ""}`} onClick={() => full && toggleFull()}>
         <canvas ref={canvas} aria-label={`Pantalla de ${name} en directo`} className={control ? "controlling" : ""}

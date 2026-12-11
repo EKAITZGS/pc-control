@@ -327,13 +327,15 @@ export class DeviceHub extends DurableObject<PushEnv> {
   }
 
   private lastKeepAlive = 0;
-  /** Sound wanted by the viewers (the last one to say). A viewer with sound on repeats it as its keep-alive, so a hibernation reset heals. */
+  /** Speaker sound / microphone wanted by the viewers (the last one to say). A viewer repeats its choice as its keep-alive, so a hibernation reset heals. */
   private audio = false;
+  private mic = false;
   /** Viewers ping every 20 s (keeps the stream alive); a control viewer also sends input events to pass on to the agent. */
   private onViewerMessage(ws: WebSocket, data: string | ArrayBuffer) {
     let msg: { t?: string; e?: unknown; on?: unknown } = {};
     if (typeof data === "string" && data !== "ping") try { msg = JSON.parse(data); } catch { return; /* malformed */ }
     if (msg.t === "AUDIO" && typeof msg.on === "boolean" && msg.on !== this.audio) { this.audio = msg.on; this.tellAgentLive(true); return; }
+    if (msg.t === "MIC" && typeof msg.on === "boolean" && msg.on !== this.mic) { this.mic = msg.on; this.tellAgentLive(true); return; }
     if (Date.now() - this.lastKeepAlive > 15_000) this.tellAgentLive(true);
     if (!msg.t || !this.ctx.getTags(ws).includes("control")) return;
     try {
@@ -344,13 +346,13 @@ export class DeviceHub extends DurableObject<PushEnv> {
 
   private tellAgentLive(on: boolean, restart = false) {
     this.lastKeepAlive = Date.now();
-    if (!on) this.audio = false;
+    if (!on) { this.audio = false; this.mic = false; }
     try {
-      this.agent()?.send(JSON.stringify({ type: "LIVE", protocol_version: 1, timestamp: new Date().toISOString(), payload: { on, restart, audio: this.audio } }));
+      this.agent()?.send(JSON.stringify({ type: "LIVE", protocol_version: 1, timestamp: new Date().toISOString(), payload: { on, restart, audio: this.audio, mic: this.mic } }));
     } catch { /* agent just went away */ }
   }
 
-  /** Agent binary frame = [flags (1 = keyframe, 2 = audio PCM)][payload]; passed on untouched. */
+  /** Agent binary frame = [flags (1 = keyframe, 2 = speaker PCM, 4 = mic PCM)][payload]; passed on untouched. */
   private relayVideo(data: ArrayBuffer) {
     const viewers = this.ctx.getWebSockets("viewer");
     if (!viewers.length) { if (Date.now() - this.lastKeepAlive > 5_000) this.tellAgentLive(false); return; } // nobody watching

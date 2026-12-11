@@ -11,7 +11,7 @@ public static class LiveVideo
 {
     const int Fps = 15, MaxWidth = 1280, KeyEvery = Fps * 2;
 
-    public static int RunHelper(int frames = int.MaxValue, bool audio = false) // shortcut: no sound on Linux yet
+    public static int RunHelper(int frames = int.MaxValue, bool audio = false, bool mic = false) // shortcut: no sound/mic on Linux yet
     {
         var display = Environment.GetEnvironmentVariable("DISPLAY") is { Length: > 0 } d ? d : throw new InvalidOperationException("NO_X11_DISPLAY");
         // Baseline, no B-frames, SPS/PPS before every keyframe (repeat-headers) and an AUD before every frame to split on.
