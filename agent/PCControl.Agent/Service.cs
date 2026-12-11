@@ -125,10 +125,28 @@ public static class Service
 
     static void CopyWithRetry(string from, string to)
     {
+        // A running exe can't be overwritten but can be renamed: move it aside, so a process still exiting never blocks the update.
+        foreach (var f in Directory.GetFiles(InstallDir, "*.old")) try { File.Delete(f); } catch { /* still running: next time */ }
         for (int i = 0; ; i++)
         {
-            try { File.Copy(from, to, overwrite: true); return; }
-            catch (IOException) when (i < 20) { Thread.Sleep(500); }
+            var aside = $"{to}.{Guid.NewGuid():N}.old";
+            try
+            {
+                if (File.Exists(to)) File.Move(to, aside);
+                try { File.Copy(from, to); return; }
+                catch
+                {
+                    try { File.Delete(to); } catch { /* keep going: put the old one back if we can */ }
+                    if (!File.Exists(to) && File.Exists(aside)) File.Move(aside, to); // never leave the service without an exe
+                    throw;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException && i < 20) { Thread.Sleep(500); }
+            catch (Exception ex)
+            {
+                try { EventLog.WriteEntry("PCControl.Agent", $"Update copy failed: {ex.GetType().Name}: {ex.Message}", EventLogEntryType.Warning); } catch { }
+                throw;
+            }
         }
     }
 
