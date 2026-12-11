@@ -34,14 +34,21 @@ public static class Service
         Directory.CreateDirectory(InstallDir);
         bool upgrading = Sc($"query {ServiceName}", ignoreErrors: true, quiet: true) == 0;
         if (upgrading) StopService();
-        if (!string.Equals(Environment.ProcessPath, exe, StringComparison.OrdinalIgnoreCase)) CopyWithRetry(Environment.ProcessPath!, exe);
         var binPath = $"binPath= \"\\\"{exe}\\\"\""; // stored with quotes: an unquoted "Program Files" path can be hijacked
-        if (upgrading)
+        try
         {
-            Sc($"config {ServiceName} {binPath}", quiet: true);
-            Sc($"start {ServiceName}", ignoreErrors: true, quiet: true); // a linked service protects itself again (Guard.Protect)
-            return true;
+            if (!string.Equals(Environment.ProcessPath, exe, StringComparison.OrdinalIgnoreCase)) CopyWithRetry(Environment.ProcessPath!, exe);
         }
+        finally
+        {
+            // Even when the copy failed, start the service again (the old exe): nothing else would, the watchdog task is gone.
+            if (upgrading)
+            {
+                Sc($"config {ServiceName} {binPath}", ignoreErrors: true, quiet: true);
+                Sc($"start {ServiceName}", ignoreErrors: true, quiet: true); // a linked service protects itself again (Guard.Protect)
+            }
+        }
+        if (upgrading) return true;
         Sc($"create {ServiceName} {binPath} start= delayed-auto DisplayName= \"PC CONTROL Agent\"", quiet: true);
         Sc($"description {ServiceName} \"Remote power control and monitoring for PC CONTROL.\"", quiet: true);
         Sc($"failure {ServiceName} reset= 86400 actions= restart/5000/restart/30000/restart/60000", quiet: true);
@@ -102,9 +109,18 @@ public static class Service
             using var p = Process.Start(psi)!;
             var output = p.StandardOutput.ReadToEnd();
             p.WaitForExit();
-            if (output.Contains("STOPPED") || output.Contains(": 1 ")) return; // state 1 = STOPPED in any UI language
+            if (output.Contains("STOPPED") || output.Contains(": 1 ")) break; // state 1 = STOPPED in any UI language
             Thread.Sleep(500);
         }
+        // A service stuck stopping, or a helper still open in the user's session (live screen…), keeps the exe locked: end them.
+        foreach (var p in Process.GetProcessesByName("PCControl.Agent"))
+            using (p)
+                try
+                {
+                    if (p.Id != Environment.ProcessId && string.Equals(p.MainModule?.FileName, InstalledExe, StringComparison.OrdinalIgnoreCase))
+                    { p.Kill(); p.WaitForExit(5000); }
+                }
+                catch { /* already gone */ }
     }
 
     static void CopyWithRetry(string from, string to)
