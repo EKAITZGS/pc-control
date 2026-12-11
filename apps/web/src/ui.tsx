@@ -76,7 +76,9 @@ export function EmptyState({ icon, title, text, action }: { icon?: ReactNode; ti
   );
 }
 
-export function LoadingState({ text = "Cargando…" }: { text?: string }) {
+export function LoadingState({ text }: { text?: string }) {
+  // A specific wait ("Consultando el ordenador…") says what is happening; a plain list load shows the shape of what is coming.
+  if (!text) return <div className="skeleton" role="status"><span className="sr-only">Cargando…</span><i /><i /><i /></div>;
   return <div className="loading" role="status"><span className="spinner" aria-hidden />{text}</div>;
 }
 
@@ -225,4 +227,14 @@ export function Spark({ points, unit = "%", max = 100, label }: {
       )}
     </div>
   );
+}
+
+// ---------- theme: dark by default, light optional, remembered per device ----------
+export type Theme = "dark" | "light";
+export const currentTheme = (): Theme => (localStorage.getItem("theme") === "light" ? "light" : "dark");
+export function applyTheme(t: Theme): Theme {
+  localStorage.setItem("theme", t);
+  if (t === "light") document.documentElement.dataset.theme = "light"; else delete document.documentElement.dataset.theme;
+  document.querySelector('meta[name="theme-color"]')?.setAttribute("content", t === "light" ? "#F4F6F9" : "#0B0D10");
+  return t;
 }

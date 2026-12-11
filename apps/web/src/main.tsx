@@ -2,6 +2,9 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import App from "./App";
 import "./styles.css";
+import { applyTheme, currentTheme } from "./ui";
+
+applyTheme(currentTheme()); // before the first paint, so a light-theme user never sees a dark flash
 
 createRoot(document.getElementById("root")!).render(<StrictMode><App /></StrictMode>);
 

@@ -9,7 +9,7 @@ import {
   type Command, type Device, type Group, type MetricPoint, type OpenApp, type Schedule, type Share, type Status,
 } from "./api";
 import { lastSeenAlert, termsOf, useWatch, type Data } from "./data";
-import { Bar, ConfirmDialog, EmptyState, ErrorState, Header, LoadingState, MetricCard, Panel, PcArt, Sheet, Spark, StatusBadge, Tabs, Toggle } from "./ui";
+import { applyTheme, Bar, ConfirmDialog, EmptyState, ErrorState, Header, LoadingState, MetricCard, Panel, PcArt, Sheet, Spark, StatusBadge, Tabs, Toggle, currentTheme } from "./ui";
 import { LiveView, liveSupported } from "./Live";
 import { AlertList } from "./Alerts";
 import { CenterCard } from "./Center";
@@ -307,7 +307,11 @@ type Toast = { text: string; tone: "info" | "ok" | "bad" } | null;
 function useCommandRunner(device: Device, onDone: () => void) {
   const [toast, setToast] = useState<Toast>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  useEffect(() => { if (!toast || toast.tone === "info") return; const t = setTimeout(() => setToast(null), 4000); return () => clearTimeout(t); }, [toast]);
+  useEffect(() => {
+    if (!toast || toast.tone === "info") return;
+    navigator.vibrate?.(toast.tone === "ok" ? 30 : [40, 60, 40]); // phones: short buzz when the order lands, double when it fails
+    const t = setTimeout(() => setToast(null), 4000); return () => clearTimeout(t);
+  }, [toast]);
 
   async function run(operation: string, confirm = false) {
     setBusy(operation); setToast({ text: `${OP_LABEL[operation]}: enviando…`, tone: "info" });
@@ -1057,6 +1061,7 @@ export function JoinShare({ data, go }: { data: Data; go: (p: string) => void })
 // ============================================================ profile
 export function Profile({ data, session, name }: { data: Data; session: Session; name: string }) {
   const [editing, setEditing] = useState(false), [value, setValue] = useState(name), [err, setErr] = useState("");
+  const [theme, setTheme] = useState(currentTheme);
   async function save(e: FormEvent) {
     e.preventDefault();
     const { error } = await supabase.from("profiles").update({ display_name: value.trim() }).eq("id", session.user.id);
@@ -1086,6 +1091,11 @@ export function Profile({ data, session, name }: { data: Data; session: Session;
               <dt>Automatizaciones</dt><dd>{data.schedules.length} de 20</dd>
               <dt>Zona horaria</dt><dd>{Intl.DateTimeFormat().resolvedOptions().timeZone}</dd>
             </dl>
+          </Panel>
+          <Panel title="Apariencia" sub="Se guarda en este dispositivo">
+            <div className="segmented" role="group" aria-label="Tema">
+              {(["dark", "light"] as const).map((k) => <button key={k} aria-pressed={theme === k} className={theme === k ? "active" : ""} onClick={() => setTheme(applyTheme(k))}>{k === "dark" ? "Oscuro" : "Claro"}</button>)}
+            </div>
           </Panel>
           <button className="btn danger-outline" onClick={() => supabase.auth.signOut({ scope: "local" })}><LogOut size={18} /> Cerrar sesión aquí</button>
           <Sessions />

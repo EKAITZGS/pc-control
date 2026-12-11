@@ -1,5 +1,5 @@
 // Dev only: real screens rendered with sample data (see preview.html).
-// ?s=dash | devices | detail[&id=a|b|c&tab=summary|remote|apps|system|monitor|history|settings] | remote | monitor | automations | alerts | groups | group
+// ?theme=light&s=dash | devices | detail[&id=a|b|c&tab=summary|remote|apps|system|monitor|history|settings] | remote | monitor | automations | alerts | groups | group
 import { createRoot } from "react-dom/client";
 import { Activity, Bell, CalendarClock, House, Monitor, MonitorPlay, User, Users, type LucideIcon } from "lucide-react";
 import "../src/styles.css";
@@ -10,6 +10,7 @@ import { Logo } from "../src/ui";
 import type { Data } from "../src/data";
 
 const q = new URLSearchParams(location.search);
+if (q.get("theme") === "light") document.documentElement.dataset.theme = "light";
 const s = q.get("s") ?? "dash", rooms = s.startsWith("group");
 const now = Date.now(), iso = (msAgo: number) => new Date(now - msAgo).toISOString();
 const st = (id: string, online: boolean, extra: Partial<Data["status"][string]> = {}): Data["status"][string] => ({
