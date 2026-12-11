@@ -66,12 +66,13 @@ small { display: block; font-size: 12.5px; }
 /* ---------- inputs ---------- */
 label, .field-label { display: block; color: var(--muted); font-size: 13px; margin: 14px 0 6px; }
 /* 16px minimum: iOS Safari zooms the whole page into any focused field with smaller text. */
-input, select { display: block; width: 100%; margin-top: 6px; font: inherit; font-size: 16px; color: var(--text); background: var(--surface);
+input, select, textarea { display: block; width: 100%; margin-top: 6px; font: inherit; font-size: 16px; color: var(--text); background: var(--surface);
   border: 1px solid var(--border-strong); border-radius: var(--r); padding: 12px 14px; min-height: 48px; -webkit-appearance: none; appearance: none; }
 select { background-image: linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%);
   background-position: calc(100% - 20px) 50%, calc(100% - 15px) 50%; background-size: 5px 5px; background-repeat: no-repeat; padding-right: 36px; }
 input::-webkit-date-and-time-value { text-align: left; }
-input:focus, select:focus { outline: none; border-color: var(--green); }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--green); }
+textarea { resize: vertical; line-height: 1.4; }
 input[type="checkbox"] { min-height: 0; -webkit-appearance: auto; appearance: auto; }
 .search { margin: 0; }
 .toggle { flex: none; width: 46px; height: 28px; border-radius: 999px; background: var(--border-strong); position: relative; transition: background var(--base); }
