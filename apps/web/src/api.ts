@@ -75,7 +75,7 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 // ---------- formatting (es-ES) ----------
 export const OP_LABEL: Record<string, string> = {
   SHUTDOWN: "Apagar", RESTART: "Reiniciar", SLEEP: "Suspender", GET_STATUS: "Estado", GET_METRICS: "Métricas", GET_SYSTEM_INFO: "Información",
-  LIST_APPS: "Aplicaciones", CLOSE_APP: "Cerrar aplicación", SCREENSHOT: "Captura de pantalla", LIST_SHORTCUTS: "Menú Inicio", LAUNCH_APP: "Abrir aplicación", OPEN_URL: "Abrir enlace", SHOW_MESSAGE: "Mensaje",
+  LIST_APPS: "Aplicaciones", CLOSE_APP: "Cerrar aplicación", SCREENSHOT: "Captura de pantalla", LIST_SHORTCUTS: "Menú Inicio", LAUNCH_APP: "Abrir aplicación", OPEN_URL: "Abrir enlace", SHOW_MESSAGE: "Mensaje", UPDATE_AGENT: "Actualizar agente",
 };
 const ERRORS: Record<string, string> = {
   DEVICE_OFFLINE: "El ordenador no está conectado", TIMEOUT: "El ordenador no respondió a tiempo", RATE_LIMITED: "Demasiadas peticiones, espera un minuto",

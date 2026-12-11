@@ -29,16 +29,41 @@ static class Updater
         catch (OperationCanceledException) { }
     }
 
-    static async Task CheckAsync(ILogger log, CancellationToken ct)
+    static readonly SemaphoreSlim Gate = new(1, 1); // the timer and the app's button never download at the same time
+
+    /// <summary>UPDATE_AGENT (the app's button): answers at once with what GitHub has; a newer one installs in the background.</summary>
+    public static async Task<JsonObject> NowAsync(ILogger log)
     {
         var current = Version.Parse(Machine.AgentVersion);
-        // The API allows 60 calls/hour per IP, and a school's PCs share one: ask the plain web page (its redirect names the tag) first.
-        using (var peek = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) })
+        var seen = await PeekAsync(CancellationToken.None);
+        var newer = seen is null || seen > current; // page unreadable: let the full check decide
+        if (newer) _ = Task.Run(async () =>
         {
-            using var r = await peek.GetAsync($"https://github.com/{Repo}/releases/latest", ct);
-            var tag = r.Headers.Location?.OriginalString.Split('/').LastOrDefault() ?? "";
-            if (Version.TryParse(tag.TrimStart('v'), out var seen) && seen <= current) return;
-        }
+            try { await CheckAsync(log, CancellationToken.None); }
+            catch (Exception ex) { log.LogWarning("Update check failed: {Message}", ex.Message); }
+        });
+        return new JsonObject { ["current"] = current.ToString(3), ["latest"] = seen?.ToString(3), ["updating"] = newer };
+    }
+
+    /// <summary>The API allows 60 calls/hour per IP, and a school's PCs share one: the plain web page's redirect names the tag.</summary>
+    static async Task<Version?> PeekAsync(CancellationToken ct)
+    {
+        using var peek = new HttpClient(new HttpClientHandler { AllowAutoRedirect = false }) { Timeout = TimeSpan.FromSeconds(30) };
+        using var r = await peek.GetAsync($"https://github.com/{Repo}/releases/latest", ct);
+        var tag = r.Headers.Location?.OriginalString.Split('/').LastOrDefault() ?? "";
+        return Version.TryParse(tag.TrimStart('v'), out var v) ? v : null;
+    }
+
+    static async Task CheckAsync(ILogger log, CancellationToken ct)
+    {
+        if (!await Gate.WaitAsync(0, ct)) return;
+        try { await CheckLockedAsync(log, ct); } finally { Gate.Release(); }
+    }
+
+    static async Task CheckLockedAsync(ILogger log, CancellationToken ct)
+    {
+        var current = Version.Parse(Machine.AgentVersion);
+        if (await PeekAsync(ct) is { } seen && seen <= current) return;
         using var http = new HttpClient { Timeout = TimeSpan.FromMinutes(5) };
         http.DefaultRequestHeaders.UserAgent.ParseAdd("PCControl-Agent");
         var rel = JsonNode.Parse(await http.GetStringAsync($"https://api.github.com/repos/{Repo}/releases/latest", ct))!;

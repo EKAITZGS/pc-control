@@ -11,7 +11,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
 {
     const string Heartbeat = "{\"type\":\"HEARTBEAT\"}", HeartbeatAck = "{\"type\":\"HEARTBEAT_ACK\"}";
     static readonly TimeSpan HeartbeatEvery = TimeSpan.FromSeconds(30), MetricsEvery = TimeSpan.FromSeconds(60);
-    static readonly HashSet<string> Operations = ["SHUTDOWN", "RESTART", "SLEEP", "GET_STATUS", "GET_METRICS", "GET_SYSTEM_INFO", "LIST_APPS", "CLOSE_APP", "SCREENSHOT", "LIST_SHORTCUTS", "LAUNCH_APP", "OPEN_URL", "SHOW_MESSAGE"];
+    static readonly HashSet<string> Operations = ["SHUTDOWN", "RESTART", "SLEEP", "GET_STATUS", "GET_METRICS", "GET_SYSTEM_INFO", "LIST_APPS", "CLOSE_APP", "SCREENSHOT", "LIST_SHORTCUTS", "LAUNCH_APP", "OPEN_URL", "SHOW_MESSAGE", "UPDATE_AGENT"];
 
     readonly SemaphoreSlim _send = new(1, 1);
     LiveStream? _liveStream;
@@ -270,6 +270,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
                     var link = m["payload"]?["params"];
                     result = OpenUrl.Open((string?)link?["url"] ?? "", (string?)link?["browser"] ?? "default");
                     break;
+                case "UPDATE_AGENT": result = await Updater.NowAsync(log); break;
                 case "SHOW_MESSAGE":
                     result = Message.Show((string?)m["payload"]?["params"]?["text"] ?? "");
                     break;

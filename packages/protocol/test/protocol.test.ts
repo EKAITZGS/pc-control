@@ -22,6 +22,7 @@ describe("parseParams", () => {
     expect(parseParams("SHOW_MESSAGE", { text: "  ¡Gracias, Hugo!\r\nBuen trabajo \u0007 " })).toEqual({ text: "¡Gracias, Hugo!\nBuen trabajo" });
     for (const text of ["", "   ", "x".repeat(501), 5, null]) expect(parseParams("SHOW_MESSAGE", { text }), String(text)).toBeUndefined();
     expect(parseParams("SHOW_MESSAGE", null)).toBeUndefined();
+    expect(parseParams("UPDATE_AGENT", null)).toBeNull();
   });
   it("LAUNCH_APP only takes a shortcut id, never a path", () => {
     expect(parseParams("LAUNCH_APP", { id: "0123456789abcdef" })).toEqual({ id: "0123456789abcdef" });

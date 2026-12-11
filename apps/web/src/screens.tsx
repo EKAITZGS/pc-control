@@ -347,6 +347,16 @@ function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: 
   // A PC someone shared with me by invitation: «solo ver» hides every order; neither kind manages the PC.
   const guest = data.shares.find((x) => x.device_id === device.id && x.user_id === data.me), viewer = !!guest && !guest.can_control;
   const admin = !data.center && !guest;
+  const [upd, setUpd] = useState(""); // "…" while asking the PC
+  async function checkUpdate() {
+    setUpd("…");
+    try {
+      const c = await runCommand(device.id, "UPDATE_AGENT");
+      const r = c.result as { latest?: string | null; updating?: boolean } | null;
+      setUpd(c.status !== "COMPLETED" ? errText(c.error) || "Sin respuesta del ordenador"
+        : r?.updating ? `Actualizando${r.latest ? ` a v${r.latest}` : ""}: se desconecta un minuto y vuelve solo.` : "Ya tiene la última versión.");
+    } catch (e) { setUpd(errText((e as Error).message)); }
+  }
 
   const power = [
     { op: "SHUTDOWN", label: "Apagar", icon: <Power size={22} />, danger: true, disabled: !on },
@@ -428,7 +438,9 @@ function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: 
               {(s?.disks ?? []).map((d) => <Fragment key={d.name}><dt>Disco {d.name.replace(/\\$/, "")}</dt><dd>{gb(d.free_bytes)} libres de {gb(d.total_bytes)}</dd></Fragment>)}
               <dt>Tiempo encendido</dt><dd>{on && up ? up : "—"}</dd>
               <dt>Suspensión</dt><dd>{s?.system_info?.sleep_supported === false ? "No admitida" : s?.system_info ? "Admitida" : "No disponible"}</dd>
-              <dt>Versión del agente</dt><dd>{s?.system_info?.agent_version ? `v${s.system_info.agent_version}` : "No disponible"}</dd>
+              <dt>Versión del agente</dt><dd>{s?.system_info?.agent_version ? `v${s.system_info.agent_version}` : "No disponible"}
+                {!viewer && <> <button className="btn small" disabled={!on || upd === "…"} onClick={checkUpdate}>{upd === "…" ? <span className="spinner" /> : "Buscar actualización"}</button>
+                  {upd && upd !== "…" && <span className="muted small"> {upd}</span>}</>}</dd>
               <dt>{cap(t.group)}</dt><dd>{room?.name ?? "Ninguna"}</dd>
               <dt>Vinculado</dt><dd>{new Date(device.created_at).toLocaleDateString("es-ES", { day: "numeric", month: "long", year: "numeric" })}</dd>
             </dl>

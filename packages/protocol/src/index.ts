@@ -10,7 +10,7 @@ export const COMMAND_TTL_MS = 60_000;
 export const HEARTBEAT = '{"type":"HEARTBEAT"}';
 export const HEARTBEAT_ACK = '{"type":"HEARTBEAT_ACK"}';
 
-export const OPERATIONS = ["SHUTDOWN", "RESTART", "SLEEP", "GET_STATUS", "GET_METRICS", "GET_SYSTEM_INFO", "LIST_APPS", "CLOSE_APP", "SCREENSHOT", "LIST_SHORTCUTS", "LAUNCH_APP", "OPEN_URL", "SHOW_MESSAGE"] as const;
+export const OPERATIONS = ["SHUTDOWN", "RESTART", "SLEEP", "GET_STATUS", "GET_METRICS", "GET_SYSTEM_INFO", "LIST_APPS", "CLOSE_APP", "SCREENSHOT", "LIST_SHORTCUTS", "LAUNCH_APP", "OPEN_URL", "SHOW_MESSAGE", "UPDATE_AGENT"] as const;
 /** SHOW_MESSAGE: longest text shown in the window on the PC's screen. */
 export const MESSAGE_MAX = 500;
 /** OPEN_URL: which browser opens the link; "default" is the one Windows uses. */
