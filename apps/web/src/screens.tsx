@@ -420,7 +420,7 @@ function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: 
           </div>
         )}
 
-        {tab === "remote" && (!on ? offline : <RemotePanel device={device} />)}
+        {tab === "remote" && (!on ? offline : <RemotePanel device={device} canControl={!viewer && (s?.system_info?.os ?? "").toLowerCase().includes("windows")} />)}
 
         {tab === "apps" && (viewer ? <EmptyState icon={<Eye size={28} />} title="Solo puedes ver este ordenador" text="Quien te lo compartió puede darte permiso para controlarlo." /> : !on ? offline : (
           <div className="detail-grid">
@@ -484,13 +484,13 @@ function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: 
 }
 
 /** The live view starts only when asked: the PC encodes video only while someone is watching. */
-function RemotePanel({ device }: { device: Device }) {
+function RemotePanel({ device, canControl }: { device: Device; canControl?: boolean }) {
   const [started, setStarted] = useState(false);
   if (!liveSupported) return <p className="notice bad">Este navegador no puede reproducir el directo. Usa Chrome, Edge o Safari recientes.</p>;
   return (
-    <Panel title="Pantalla en directo" sub="Solo ver: el ratón y el teclado no están disponibles"
+    <Panel title="Pantalla en directo" sub={canControl ? "Ver, y controlar el ratón y el teclado desde «Controlar»" : "Solo ver: el ratón y el teclado no están disponibles"}
       action={started && <button className="btn small" onClick={() => setStarted(false)}>Detener</button>}>
-      {started ? <LiveView deviceId={device.id} name={device.name} /> : (
+      {started ? <LiveView deviceId={device.id} name={device.name} canControl={canControl} /> : (
         <EmptyState icon={<MonitorPlay size={28} />} title="Ver la pantalla de este ordenador"
           text="El PC empieza a enviar vídeo al pulsar y deja de hacerlo al detener o salir de aquí."
           action={<button className="btn primary small" onClick={() => setStarted(true)}><MonitorPlay size={18} />Iniciar directo</button>} />

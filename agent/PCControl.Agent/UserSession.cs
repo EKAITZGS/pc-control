@@ -143,6 +143,60 @@ public static class UserSession
         }
     }
 
+    /// <summary>A long-running helper the service writes to (remote control): its stdin as a stream; Dispose kills it.</summary>
+    public sealed class Interactive(Stream input, Action kill) : IDisposable
+    {
+        public void Write(string s) { var b = Encoding.UTF8.GetBytes(s); input.Write(b, 0, b.Length); input.Flush(); }
+        public void Dispose() { try { kill(); } catch { /* already gone */ } try { input.Dispose(); } catch { /* already gone */ } }
+    }
+
+    /// <summary>Start a helper in the user's session with its stdin redirected back to us (events we feed it).</summary>
+    public static Interactive StartInteractive(string args)
+    {
+        var exe = Environment.ProcessPath!;
+        uint session = WTSGetActiveConsoleSessionId();
+        if (session == 0xFFFFFFFF) throw new NoUserException();
+        if (!WTSQueryUserToken(session, out var userToken))
+        {
+            int e = Marshal.GetLastWin32Error();
+            if (e == 1314) // not SYSTEM (console/debug run): we already are the user
+            {
+                var p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, RedirectStandardInput = true, CreateNoWindow = true })!;
+                return new Interactive(p.StandardInput.BaseStream, () => { p.Kill(); p.Dispose(); });
+            }
+            if (e == 1008) throw new NoUserException();
+            throw new Win32Exception(e, "WTSQueryUserToken");
+        }
+        IntPtr env = IntPtr.Zero, readPipe = IntPtr.Zero, writePipe = IntPtr.Zero;
+        var pi = new PROCESS_INFORMATION();
+        try
+        {
+            if (!CreateEnvironmentBlock(out env, userToken, false)) env = IntPtr.Zero;
+            var sa = new SECURITY_ATTRIBUTES { nLength = Marshal.SizeOf<SECURITY_ATTRIBUTES>(), bInheritHandle = true };
+            if (!CreatePipe(out readPipe, out writePipe, ref sa, 1 << 16)) throw new Win32Exception(Marshal.GetLastWin32Error(), "CreatePipe");
+            SetHandleInformation(writePipe, 1, 0); // only the read end goes to the child
+            var si = new STARTUPINFO { cb = Marshal.SizeOf<STARTUPINFO>(), lpDesktop = @"winsta0\default", dwFlags = 0x100, hStdInput = readPipe };
+            const uint flags = 0x08000000 | 0x00000400;
+            if (!CreateProcessAsUser(userToken, exe, new StringBuilder($"\"{exe}\" {args}"), IntPtr.Zero, IntPtr.Zero, true, flags, env, null, ref si, out pi))
+                throw new Win32Exception(Marshal.GetLastWin32Error(), "CreateProcessAsUser");
+            CloseHandle(readPipe); readPipe = IntPtr.Zero;
+            CloseHandle(pi.hThread); pi.hThread = IntPtr.Zero;
+            var stream = new FileStream(new SafeFileHandle(writePipe, ownsHandle: true), FileAccess.Write);
+            writePipe = IntPtr.Zero;
+            var hProcess = pi.hProcess; pi.hProcess = IntPtr.Zero;
+            return new Interactive(stream, () => { TerminateProcess(hProcess, 0); CloseHandle(hProcess); });
+        }
+        finally
+        {
+            if (pi.hProcess != IntPtr.Zero) CloseHandle(pi.hProcess);
+            if (pi.hThread != IntPtr.Zero) CloseHandle(pi.hThread);
+            if (readPipe != IntPtr.Zero) CloseHandle(readPipe);
+            if (writePipe != IntPtr.Zero) CloseHandle(writePipe);
+            if (env != IntPtr.Zero) DestroyEnvironmentBlock(env);
+            CloseHandle(userToken);
+        }
+    }
+
     static string RunHere(string exe, string args, TimeSpan timeout)
     {
         using var p = Process.Start(new ProcessStartInfo(exe, args) { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true })!;

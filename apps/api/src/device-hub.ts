@@ -89,7 +89,7 @@ export class DeviceHub extends DurableObject<PushEnv> {
     if (path === "/command") return Response.json(await this.send(await req.json()));
     if (path === "/metrics") return Response.json(this.metrics(new URL(req.url).searchParams.get("range")));
     if (path === "/screen") return this.screen();
-    if (path === "/live-ticket") return this.liveTicket();
+    if (path === "/live-ticket") return this.liveTicket(new URL(req.url).searchParams.get("control") === "1");
     if (path === "/live") return this.acceptViewer(new URL(req.url).searchParams.get("t") ?? "");
     if (path === "/settings") { // the API saved new settings: cache them and tell the agent what to enforce now
       await this.ctx.storage.put("settings", await req.json());
@@ -168,7 +168,7 @@ export class DeviceHub extends DurableObject<PushEnv> {
   private inbox: Promise<void> = Promise.resolve();
 
   webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
-    if (this.ctx.getTags(ws).includes("viewer")) return this.onViewerMessage();
+    if (this.ctx.getTags(ws).includes("viewer")) return this.onViewerMessage(ws, data);
     // Live video from the agent goes straight to the viewers, not through the ordered inbox.
     if (typeof data !== "string") return this.relayVideo(data);
     const next = this.inbox.then(() => this.handleMessage(ws, data)).catch((e) => console.error("agent message", e));
@@ -305,31 +305,37 @@ export class DeviceHub extends DurableObject<PushEnv> {
 
   private agent(): WebSocket | undefined { return this.ctx.getWebSockets("agent")[0]; }
 
-  /** One-time ticket (30 s) for the owner's browser to open the viewer WebSocket. */
-  private async liveTicket() {
+  /** One-time ticket (30 s) for the owner's browser to open the viewer WebSocket. `control` lets that viewer send input. */
+  private async liveTicket(control: boolean) {
     if (!this.agent()) return Response.json({ error: "DEVICE_OFFLINE" }, { status: 409 });
     const t = [...crypto.getRandomValues(new Uint8Array(16))].map((b) => b.toString(16).padStart(2, "0")).join("");
-    for (const [k, exp] of await this.ctx.storage.list<number>({ prefix: "ticket:" })) if (exp < Date.now()) await this.ctx.storage.delete(k);
-    await this.ctx.storage.put(`ticket:${t}`, Date.now() + 30_000);
+    for (const [k, v] of await this.ctx.storage.list<{ exp: number }>({ prefix: "ticket:" })) if (v.exp < Date.now()) await this.ctx.storage.delete(k);
+    await this.ctx.storage.put(`ticket:${t}`, { exp: Date.now() + 30_000, control });
     return Response.json({ ticket: t });
   }
 
   private async acceptViewer(t: string) {
-    const exp = await this.ctx.storage.get<number>(`ticket:${t}`);
+    const tk = await this.ctx.storage.get<{ exp: number; control: boolean }>(`ticket:${t}`);
     await this.ctx.storage.delete(`ticket:${t}`); // one use only
-    if (!exp || exp < Date.now()) return new Response("bad ticket", { status: 401 });
+    if (!tk || tk.exp < Date.now()) return new Response("bad ticket", { status: 401 });
     if (!this.agent()) return new Response("offline", { status: 409 });
     if (this.ctx.getWebSockets("viewer").length >= 3) return new Response("too many viewers", { status: 429 });
     const [client, server] = Object.values(new WebSocketPair());
-    this.ctx.acceptWebSocket(server, ["viewer"]);
+    this.ctx.acceptWebSocket(server, tk.control ? ["viewer", "control"] : ["viewer"]); // only a control ticket may send input
     this.tellAgentLive(true, true); // (re)start so the new viewer gets a keyframe right away
     return new Response(null, { status: 101, webSocket: client });
   }
 
   private lastKeepAlive = 0;
-  /** Viewers ping every 20 s; the agent stops on its own if it hears nothing for a minute. */
-  private onViewerMessage() {
+  /** Viewers ping every 20 s (keeps the stream alive); a control viewer also sends input events to pass on to the agent. */
+  private onViewerMessage(ws: WebSocket, data: string | ArrayBuffer) {
     if (Date.now() - this.lastKeepAlive > 15_000) this.tellAgentLive(true);
+    if (typeof data !== "string" || data === "ping" || !this.ctx.getTags(ws).includes("control")) return;
+    try {
+      const msg = JSON.parse(data) as { t?: string; e?: unknown };
+      if (msg.t === "INPUT" && Array.isArray(msg.e) && msg.e.length <= 50)
+        this.agent()?.send(JSON.stringify({ type: "INPUT", protocol_version: 1, timestamp: new Date().toISOString(), payload: { events: msg.e } }));
+    } catch { /* ignore a malformed control message */ }
   }
 
   private tellAgentLive(on: boolean, restart = false) {

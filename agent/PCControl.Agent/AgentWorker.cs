@@ -206,6 +206,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
         finally
         {
             _live = null;
+            RemoteInput.Stop(); // drop any control helper when the connection goes
             conn.Cancel();
             // A read stuck in a driver must not stop the reconnection: give up waiting for it after 5 s.
             try { await Task.WhenAny(Task.WhenAll(timers, watchdog), Task.Delay(5000)); } catch { /* cancelled */ }
@@ -230,6 +231,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
                 if (first) await SendMetricsAsync(ws, ct); // fresh numbers as soon as it is opened
                 return;
             }
+            if ((string?)m["type"] == "INPUT") { if (m["payload"]?["events"] is JsonArray ev) RemoteInput.Send(ev); return; }
             if ((string?)m["type"] == "POLICY") { Parental.Apply(m["payload"]); log.LogInformation("Policy: lock={Lock} ({Reason}) games={Games} web={Web}", Parental.Current.Lock, Parental.Current.Reason, Parental.Current.BlockGames, Parental.Current.WebMode); return; }
             if ((string?)m["type"] != "COMMAND_REQUEST" || (int?)m["protocol_version"] != 1) return;
             if (!Guid.TryParse((string?)m["device_id"], out var dev) || dev != _cfg.DeviceId) return;

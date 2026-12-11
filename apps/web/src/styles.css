@@ -340,6 +340,7 @@ img.app-badge { padding: 4px; object-fit: contain; }
 .live-state.bad i { background: var(--muted); }
 .live-wrap { position: relative; border-radius: var(--r); overflow: hidden; background: #000; border: 1px solid var(--border); }
 .live-wrap canvas { display: block; width: 100%; aspect-ratio: 16 / 9; object-fit: contain; }
+.live-wrap canvas.controlling { cursor: crosshair; touch-action: none; outline: 2px solid var(--green); outline-offset: -2px; }
 .live-wait { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 8px; color: #ccc; font-size: 14px; }
 .live-full { position: fixed; inset: 0; z-index: 1000; border: 0; border-radius: 0; display: flex; align-items: center; justify-content: center; cursor: zoom-out;
   padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); }

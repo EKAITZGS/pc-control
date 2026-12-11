@@ -275,7 +275,8 @@ async function route(req: Request, env: Env): Promise<Response> {
   }
   if (m[2] === "/live" && req.method === "POST") {
     await audit(env, userId, me, deviceId, "LIVE_VIEW");
-    return hub(env, deviceId).fetch("https://hub/live-ticket", { method: "POST" });
+    const canControl = !access.guest || access.control; // only a controller's ticket may send mouse/keyboard
+    return hub(env, deviceId).fetch(`https://hub/live-ticket?control=${canControl ? 1 : 0}`, { method: "POST" });
   }
   if (m[2] === "/watch" && req.method === "POST") {
     return hub(env, deviceId).fetch("https://hub/watch", { method: "POST" });

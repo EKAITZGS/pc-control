@@ -1,8 +1,16 @@
 import { useEffect, useRef, useState } from "react";
-import { Maximize2 } from "lucide-react";
+import { Maximize2, MousePointer2 } from "lucide-react";
 import { api, errText } from "./api";
 
 export const liveSupported = typeof window !== "undefined" && "VideoDecoder" in window;
+
+/** Windows virtual-key codes for the non-text keys we forward; printable keys are typed as Unicode instead. */
+const VK: Record<string, number> = {
+  Enter: 13, Tab: 9, Backspace: 8, Escape: 27, Delete: 46, Insert: 45,
+  ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40, Home: 36, End: 35, PageUp: 33, PageDown: 34,
+  Shift: 16, Control: 17, Alt: 18, Meta: 91, CapsLock: 20,
+  F1: 112, F2: 113, F3: 114, F4: 115, F5: 116, F6: 117, F7: 118, F8: 119, F9: 120, F10: 121, F11: 122, F12: 123,
+};
 
 /** Annex B (00 00 01 start codes) → NAL units. */
 export function nalUnits(d: Uint8Array): Uint8Array[] {
@@ -36,10 +44,40 @@ export function configFrom(nals: Uint8Array[]): VideoDecoderConfig | null {
  * View-only live video of the PC's screen. Opening it starts the capture on the PC; closing it stops it.
  * Status, frame rate and resolution come from the frames actually received. There is no mouse or keyboard.
  */
-export function LiveView({ deviceId, name }: { deviceId: string; name: string }) {
+export function LiveView({ deviceId, name, canControl }: { deviceId: string; name: string; canControl?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null), wrap = useRef<HTMLDivElement>(null);
   const [live, setLive] = useState(false), [err, setErr] = useState(""), [full, setFull] = useState(false);
   const [attempt, setAttempt] = useState(0), [stats, setStats] = useState<{ fps: number; w: number; h: number } | null>(null);
+  const [control, setControl] = useState(false);
+  const sock = useRef<WebSocket | undefined>(undefined), ctrl = useRef(false), lastMove = useRef(0);
+  ctrl.current = control && live;
+
+  // ---- remote control: send input over the same live socket (normalized 0..1 of the frame = the whole primary screen) ----
+  const send = (events: object[]) => { const w = sock.current; if (w?.readyState === WebSocket.OPEN && events.length) w.send(JSON.stringify({ t: "INPUT", e: events })); };
+  const at = (e: { clientX: number; clientY: number; currentTarget: Element }) => {
+    const r = e.currentTarget.getBoundingClientRect();
+    return { x: Math.min(1, Math.max(0, (e.clientX - r.left) / r.width)), y: Math.min(1, Math.max(0, (e.clientY - r.top) / r.height)) };
+  };
+  const btn = (b: number) => (b === 2 ? 1 : b === 1 ? 2 : 0); // browser button → 0 left, 1 right, 2 middle
+  const onMove = (e: React.PointerEvent) => { if (!ctrl.current) return; const t = performance.now(); if (t - lastMove.current < 15) return; lastMove.current = t; send([{ t: "m", ...at(e) }]); };
+  const onDown = (e: React.PointerEvent) => { if (!ctrl.current) return; canvas.current?.focus(); try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* ok */ } send([{ t: "b", b: btn(e.button), down: true, ...at(e) }]); };
+  const onUp = (e: React.PointerEvent) => { if (!ctrl.current) return; send([{ t: "b", b: btn(e.button), down: false, ...at(e) }]); };
+  const onKey = (e: React.KeyboardEvent) => {
+    if (!ctrl.current) return;
+    e.preventDefault();
+    const down = e.type === "keydown", mod = e.ctrlKey || e.altKey || e.metaKey;
+    if (!mod && e.key.length === 1) { if (down) send([{ t: "c", c: e.key }]); return; } // plain text: type the exact character
+    const vk = VK[e.key] ?? (e.key.length === 1 ? e.key.toUpperCase().charCodeAt(0) : 0); // shortcuts and named keys: virtual-key
+    if (vk) send([{ t: "k", vk, down }]);
+  };
+  // Wheel must be a non-passive native listener, or the browser scrolls the page instead of the PC.
+  useEffect(() => {
+    const c = canvas.current;
+    if (!c || !control) return;
+    const h = (e: WheelEvent) => { if (!ctrl.current) return; e.preventDefault(); send([{ t: "w", d: -Math.round(e.deltaY) }]); };
+    c.addEventListener("wheel", h, { passive: false });
+    return () => c.removeEventListener("wheel", h);
+  }, [control]);
 
   // iPhone only allows real fullscreen for <video>: there the fixed black overlay (CSS) is what fills the screen.
   function toggleFull() {
@@ -67,6 +105,7 @@ export function LiveView({ deviceId, name }: { deviceId: string; name: string })
         if (closed) return;
         ws = new WebSocket(`${location.origin.replace(/^http/, "ws")}/api/live/${deviceId}?t=${ticket}`);
         ws.binaryType = "arraybuffer";
+        sock.current = ws;
         ws.onclose = () => fail("El directo se ha cortado.");
         ws.onmessage = (e) => {
           const b = new Uint8Array(e.data as ArrayBuffer), key = b[0] === 1, nals = nalUnits(b.subarray(1));
@@ -91,7 +130,7 @@ export function LiveView({ deviceId, name }: { deviceId: string; name: string })
         };
       } catch (e) { fail(errText((e as Error).message)); }
     })();
-    return () => { closed = true; clearInterval(ping); clearInterval(meter); ws?.close(); try { dec?.close(); } catch { /* closed */ } };
+    return () => { closed = true; clearInterval(ping); clearInterval(meter); sock.current = undefined; ws?.close(); try { dec?.close(); } catch { /* closed */ } };
   }, [deviceId, attempt]);
 
   return (
@@ -101,11 +140,18 @@ export function LiveView({ deviceId, name }: { deviceId: string; name: string })
         {stats && <span className="muted small">{stats.w} × {stats.h} · {stats.fps} fps</span>}
         <span className="grow" />
         {err && <button className="btn small" onClick={() => setAttempt((n) => n + 1)}>Reconectar</button>}
+        {canControl && <button className={`btn small${control ? " primary" : ""}`} disabled={!live}
+          onClick={() => { const n = !control; setControl(n); if (n) setTimeout(() => canvas.current?.focus(), 0); }}>
+          <MousePointer2 size={16} />{control ? "Dejar de controlar" : "Controlar"}</button>}
         <button className="btn small" disabled={!live} onClick={toggleFull}><Maximize2 size={16} />Pantalla completa</button>
       </div>
+      {control && <p className="notice">Controlando el PC: tu ratón y teclado van a su pantalla. Pulsa «Dejar de controlar» para soltarlo.</p>}
       {err && <p className="notice bad">{err}</p>}
       <div ref={wrap} className={`live-wrap${full ? " live-full" : ""}`} onClick={() => full && toggleFull()}>
-        <canvas ref={canvas} aria-label={`Pantalla de ${name} en directo`} />
+        <canvas ref={canvas} aria-label={`Pantalla de ${name} en directo`} className={control ? "controlling" : ""}
+          tabIndex={control ? 0 : undefined}
+          onPointerMove={onMove} onPointerDown={onDown} onPointerUp={onUp}
+          onContextMenu={(e) => { if (control) e.preventDefault(); }} onKeyDown={onKey} onKeyUp={onKey} />
         {!live && !err && <div className="live-wait"><span className="spinner" /> Conectando con el PC…</div>}
         {full && <span className="live-exit">Toca o pulsa Esc para salir</span>}
       </div>
