@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Maximize2, MousePointer2 } from "lucide-react";
+import { Maximize2, MousePointer2, Volume2, VolumeX } from "lucide-react";
 import { api, errText } from "./api";
 
 export const liveSupported = typeof window !== "undefined" && "VideoDecoder" in window;
@@ -40,15 +40,49 @@ export function configFrom(nals: Uint8Array[]): VideoDecoderConfig | null {
   return { codec: `avc1.${hex(sps[1])}${hex(sps[2])}${hex(sps[3])}`, description: avcC, optimizeForLatency: true };
 }
 
+/** Agent audio chunk (after the flags byte) = [u16 LE sample rate][mono PCM16 LE] → playable buffer. */
+export function pcmChunk(b: Uint8Array): { rate: number; samples: Float32Array } {
+  const dv = new DataView(b.buffer, b.byteOffset, b.byteLength), n = (b.length - 2) >> 1, samples = new Float32Array(n);
+  for (let i = 0; i < n; i++) samples[i] = dv.getInt16(2 + i * 2, true) / 32768;
+  return { rate: dv.getUint16(0, true), samples };
+}
+
 /**
  * View-only live video of the PC's screen. Opening it starts the capture on the PC; closing it stops it.
- * Status, frame rate and resolution come from the frames actually received. There is no mouse or keyboard.
+ * Status, frame rate and resolution come from the frames actually received. Sound is off until the viewer turns it on.
  */
 export function LiveView({ deviceId, name, canControl }: { deviceId: string; name: string; canControl?: boolean }) {
   const canvas = useRef<HTMLCanvasElement>(null), wrap = useRef<HTMLDivElement>(null);
   const [live, setLive] = useState(false), [err, setErr] = useState(""), [full, setFull] = useState(false);
   const [attempt, setAttempt] = useState(0), [stats, setStats] = useState<{ fps: number; w: number; h: number } | null>(null);
-  const [control, setControl] = useState(false);
+  const [control, setControl] = useState(false), [sound, setSound] = useState(false);
+  const soundOn = useRef(false), audio = useRef<AudioContext | undefined>(undefined), playAt = useRef(0);
+  soundOn.current = sound;
+
+  // ---- sound: what the PC is playing. The AudioContext must be created inside the click (autoplay rules, iPhone). ----
+  function toggleSound() {
+    const next = !sound;
+    if (next && !audio.current) audio.current = new AudioContext();
+    if (next) audio.current?.resume().catch(() => {});
+    setSound(next);
+    const w = sock.current;
+    if (w?.readyState === WebSocket.OPEN) w.send(JSON.stringify({ t: "AUDIO", on: next }));
+  }
+  const play = (b: Uint8Array) => {
+    const ctx = audio.current;
+    if (!ctx || !soundOn.current) return;
+    const { rate, samples } = pcmChunk(b);
+    if (!samples.length) return;
+    const now = ctx.currentTime;
+    if (playAt.current < now + 0.05) playAt.current = now + 0.2;  // first chunk or a gap: small cushion against jitter
+    else if (playAt.current > now + 1) return;                   // fell 1 s behind: drop to stay in sync with the picture
+    const buf = ctx.createBuffer(1, samples.length, rate);
+    buf.getChannelData(0).set(samples);
+    const src = ctx.createBufferSource();
+    src.buffer = buf; src.connect(ctx.destination); src.start(playAt.current);
+    playAt.current += buf.duration;
+  };
+  useEffect(() => () => { audio.current?.close().catch(() => {}); }, []);
   const sock = useRef<WebSocket | undefined>(undefined), ctrl = useRef(false), lastMove = useRef(0);
   ctrl.current = control && live;
 
@@ -96,7 +130,8 @@ export function LiveView({ deviceId, name, canControl }: { deviceId: string; nam
   useEffect(() => {
     let ws: WebSocket | undefined, dec: VideoDecoder | undefined, closed = false, waitKey = true, frames = 0;
     setErr(""); setLive(false); setStats(null);
-    const ping = setInterval(() => ws?.readyState === WebSocket.OPEN && ws.send("ping"), 20_000); // keeps the PC streaming
+    // keeps the PC streaming; with sound on the keep-alive repeats it, so the server never forgets
+    const ping = setInterval(() => ws?.readyState === WebSocket.OPEN && ws.send(soundOn.current ? JSON.stringify({ t: "AUDIO", on: true }) : "ping"), 20_000);
     const meter = setInterval(() => { const c = canvas.current; if (c && frames) setStats({ fps: frames, w: c.width, h: c.height }); frames = 0; }, 1000);
     const fail = (m: string) => { if (!closed) { setErr(m); setLive(false); setStats(null); } };
     (async () => {
@@ -107,8 +142,11 @@ export function LiveView({ deviceId, name, canControl }: { deviceId: string; nam
         ws.binaryType = "arraybuffer";
         sock.current = ws;
         ws.onclose = () => fail("El directo se ha cortado.");
+        ws.onopen = () => { if (soundOn.current) ws?.send(JSON.stringify({ t: "AUDIO", on: true })); }; // reconnect keeps the sound
         ws.onmessage = (e) => {
-          const b = new Uint8Array(e.data as ArrayBuffer), key = b[0] === 1, nals = nalUnits(b.subarray(1));
+          const b = new Uint8Array(e.data as ArrayBuffer);
+          if (b[0] === 2) { play(b.subarray(1)); return; }
+          const key = b[0] === 1, nals = nalUnits(b.subarray(1));
           if (!dec && key) {
             const cfg = configFrom(nals);
             if (!cfg) return;
@@ -143,6 +181,8 @@ export function LiveView({ deviceId, name, canControl }: { deviceId: string; nam
         {canControl && <button className={`btn small${control ? " primary" : ""}`} disabled={!live}
           onClick={() => { const n = !control; setControl(n); if (n) setTimeout(() => canvas.current?.focus(), 0); }}>
           <MousePointer2 size={16} />{control ? "Dejar de controlar" : "Controlar"}</button>}
+        <button className={`btn small${sound ? " primary" : ""}`} disabled={!live} aria-pressed={sound} onClick={toggleSound}>
+          {sound ? <Volume2 size={16} /> : <VolumeX size={16} />}{sound ? "Sonido activado" : "Sonido"}</button>
         <button className="btn small" disabled={!live} onClick={toggleFull}><Maximize2 size={16} />Pantalla completa</button>
       </div>
       {control && <p className="notice">Controlando el PC: tu ratón y teclado van a su pantalla. Pulsa «Dejar de controlar» para soltarlo.</p>}

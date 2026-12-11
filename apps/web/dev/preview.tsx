@@ -20,7 +20,7 @@ const st = (id: string, online: boolean, extra: Partial<Data["status"][string]> 
   disks: [{ name: "C:\\", total_bytes: 512e9, free_bytes: 80e9 }], ...extra,
 });
 const data: Data = {
-  loaded: true, center: null, teachers: [], myRequest: null, pending: null, requests: [], ops7d: 12, profile: null, plan: null,
+  loaded: true, center: null, teachers: [], shares: [], me: "u1", myRequest: null, pending: null, requests: [], ops7d: 12, profile: null, plan: null,
   groups: rooms ? [{ id: "g1", name: "Aula 1.º A (muestra)", settings: {} }, { id: "g2", name: "Informática (muestra)", settings: {} }] : [],
   devices: [
     { id: "a", name: "Ordenador casa (muestra)", os_version: "Windows 11 Pro", created_at: iso(9e8), group_id: null },

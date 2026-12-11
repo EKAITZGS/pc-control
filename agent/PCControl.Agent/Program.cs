@@ -36,7 +36,7 @@ switch (args.FirstOrDefault()?.ToLowerInvariant() ?? (Service.IsService ? "run" 
         try { Console.Write(ScreenCapture.CaptureJson()); return 0; }
         catch { return 1; } // empty output tells the service the screen could not be read
     case "live": // H.264 frames on stdout until killed; "live <n>" stops after n frames (local test)
-        return LiveVideo.RunHelper(args.Length > 1 && int.TryParse(args[1], out var n) && n > 0 ? n : int.MaxValue);
+        return LiveVideo.RunHelper(args.Length > 1 && int.TryParse(args[1], out var n) && n > 0 ? n : int.MaxValue, args.Contains("audio"));
     case "lock":
         Parental.LockNow();
         return 0;

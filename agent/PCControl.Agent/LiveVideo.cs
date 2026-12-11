@@ -7,14 +7,14 @@ namespace PCControl.Agent;
 /// <summary>
 /// View-only live screen as H.264, encoded by Windows' own Media Foundation encoder (no extra download).
 /// Helper side (`PCControl.Agent.exe live`, in the user's session): captures the main monitor and writes
-/// frames to stdout as [u32 length LE][u8 flags: 1 = keyframe][Annex B access unit] until it is killed.
+/// frames to stdout as [u32 length LE][u8 flags: 1 = keyframe, 2 = audio (see LoopbackAudio)][payload] until it is killed.
 /// Service side (<see cref="LiveStream"/>): starts/stops that helper and passes the frames on.
 /// </summary>
 public static unsafe class LiveVideo
 {
     const int Fps = 15, MaxWidth = 1280, Bitrate = 1_500_000, KeyEverySeconds = 2;
 
-    public static int RunHelper(int frames = int.MaxValue)
+    public static int RunHelper(int frames = int.MaxValue, bool audio = false)
     {
         SetProcessDpiAwarenessContext(-4); // real pixels
         Check(CoInitializeEx(IntPtr.Zero, 0 /*MTA*/), "CoInitializeEx");
@@ -28,15 +28,21 @@ public static unsafe class LiveVideo
         var header = new byte[5];
         long frame = 0, dur = TimeSpan.TicksPerSecond / Fps;
         var clock = Stopwatch.StartNew();
+        var outLock = new Lock(); // video and audio share stdout: one whole message at a time
+        void Emit(byte flags, byte[] data)
+        {
+            lock (outLock)
+            {
+                BinaryPrimitives.WriteUInt32LittleEndian(header, (uint)data.Length);
+                header[4] = flags;
+                stdout.Write(header); stdout.Write(data); stdout.Flush(); // fails once the service stops reading → exit
+            }
+        }
+        if (audio) new Thread(() => { try { LoopbackAudio.Run(d => Emit(2, d)); } catch { /* no speakers or stdout closed: video goes on */ } }) { IsBackground = true }.Start();
         while (frame < frames)
         {
             cap.GrabNv12(nv12);
-            foreach (var (data, key) in enc.Encode(nv12, frame * dur, dur))
-            {
-                BinaryPrimitives.WriteUInt32LittleEndian(header, (uint)data.Length);
-                header[4] = (byte)(key ? 1 : 0);
-                stdout.Write(header); stdout.Write(data); stdout.Flush(); // fails once the service stops reading → exit
-            }
+            foreach (var (data, key) in enc.Encode(nv12, frame * dur, dur)) Emit((byte)(key ? 1 : 0), data);
             frame++;
             var wait = frame * 1000 / Fps - clock.ElapsedMilliseconds;
             if (wait > 0) Thread.Sleep((int)wait);
