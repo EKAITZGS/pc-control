@@ -15,7 +15,7 @@ import { AlertList } from "./Alerts";
 import { CenterCard } from "./Center";
 import { Qr } from "./Qr";
 import { ScanButton } from "./Link";
-import { OpenLink } from "./OpenLink";
+import { OpenLink, SendMessage } from "./OpenLink";
 import { Sessions } from "./Sessions";
 
 const OP_ICON = { SHUTDOWN: Power, RESTART: RotateCw, SLEEP: Moon } as const;
@@ -391,6 +391,11 @@ function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: 
                 const c = await runCommand(device.id, "OPEN_URL", { params: { url, browser } });
                 if (c.status !== "COMPLETED") throw new Error(c.error || "TIMEOUT");
                 return "Abierto en el PC.";
+              }} />
+              <SendMessage disabled={!on} sub={on ? "Una ventana con tu texto en su pantalla" : "El ordenador tiene que estar encendido"} send={async (text) => {
+                const c = await runCommand(device.id, "SHOW_MESSAGE", { params: { text } });
+                if (c.status !== "COMPLETED") throw new Error(c.error || "TIMEOUT");
+                return "Mensaje enviado: ya está en su pantalla.";
               }} /></>}
             </div>
             <Panel title="Uso ahora" sub={on ? "En vivo mientras tienes esta pantalla abierta" : "Sin datos recientes"}

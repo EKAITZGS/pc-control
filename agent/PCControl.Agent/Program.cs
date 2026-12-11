@@ -54,6 +54,12 @@ switch (args.FirstOrDefault()?.ToLowerInvariant() ?? (Service.IsService ? "run" 
         if (args.Length < 3) return Fail("Usage: openurl <default|chrome|firefox|msedge> <hex>");
         Console.Write(OpenUrl.Helper(args[1], args[2]));
         return 0;
+#if !WINDOWS
+    case "message": // SHOW_MESSAGE on Linux: text hex-encoded so it is one plain argument (Windows shows it from the service)
+        if (args.Length < 2) return Fail("Usage: message <hex>");
+        Console.Write(Message.Helper(args[1]));
+        return 0;
+#endif
     case "reopen": // only a browser from Parental's fixed list, never a path
         if (args.Length < 2 || !Parental.RestartableBrowsers.Contains(args[1])) return Fail("Usage: reopen <chrome|msedge|brave|firefox>");
         Console.Write(Parental.Reopen(args[1]));

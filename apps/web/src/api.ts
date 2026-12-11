@@ -75,14 +75,14 @@ export async function api<T>(path: string, init: RequestInit = {}): Promise<T> {
 // ---------- formatting (es-ES) ----------
 export const OP_LABEL: Record<string, string> = {
   SHUTDOWN: "Apagar", RESTART: "Reiniciar", SLEEP: "Suspender", GET_STATUS: "Estado", GET_METRICS: "Métricas", GET_SYSTEM_INFO: "Información",
-  LIST_APPS: "Aplicaciones", CLOSE_APP: "Cerrar aplicación", SCREENSHOT: "Captura de pantalla", LIST_SHORTCUTS: "Menú Inicio", LAUNCH_APP: "Abrir aplicación", OPEN_URL: "Abrir enlace",
+  LIST_APPS: "Aplicaciones", CLOSE_APP: "Cerrar aplicación", SCREENSHOT: "Captura de pantalla", LIST_SHORTCUTS: "Menú Inicio", LAUNCH_APP: "Abrir aplicación", OPEN_URL: "Abrir enlace", SHOW_MESSAGE: "Mensaje",
 };
 const ERRORS: Record<string, string> = {
   DEVICE_OFFLINE: "El ordenador no está conectado", TIMEOUT: "El ordenador no respondió a tiempo", RATE_LIMITED: "Demasiadas peticiones, espera un minuto",
   DEVICE_LIMIT: "Has llegado al límite de ordenadores de tu cuenta", SLEEP_NOT_SUPPORTED: "Este equipo no admite suspensión",
   SCHEDULE_LIMIT: "Has llegado al máximo de 20 automatizaciones", SCHEDULE_IN_PAST: "Esa hora ya ha pasado, crea una nueva",
   INVALID_TIME: "Hora no válida", EXPIRED: "La orden caducó", DEVICE_UNLINKED: "El ordenador se desvinculó",
-  NO_USER_SESSION: "No hay nadie con la sesión iniciada en el ordenador", APP_PROTECTED: "Esta aplicación está protegida y no se puede cerrar desde aquí",
+  NO_USER_SESSION: "No hay nadie con la sesión iniciada en el ordenador", MESSAGE_FAILED: "Este PC no tiene cómo mostrar ventanas (en Linux hace falta zenity)", APP_PROTECTED: "Esta aplicación está protegida y no se puede cerrar desde aquí",
   OPERATION_NOT_ALLOWED: "Actualiza el agente del PC a la última versión", INVALID_PARAMS: "Petición no válida",
   INVALID_MINUTES: "Elige entre 15 minutos y 12 horas", INVALID_TIMEZONE: "Zona horaria no válida", INVALID_WEBSITE: "Web no válida (escribe solo el dominio, p. ej. twitch.tv)",
   ADMIN_ONLY: "Solo el administrador de la organización puede hacerlo",

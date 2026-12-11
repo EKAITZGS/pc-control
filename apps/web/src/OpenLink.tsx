@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { ChevronRight, Globe } from "lucide-react";
+import { ChevronRight, Globe, MessageSquare } from "lucide-react";
 import { errText } from "./api";
 import { Sheet } from "./ui";
 
@@ -38,6 +38,38 @@ export function OpenLink({ disabled, sub, send }: { disabled?: boolean; sub: str
             {msg && <p className="notice ok" role="status">{msg}</p>}
             {err && <p className="notice bad">{err}</p>}
             <button className="btn primary" disabled={busy || !url.trim()}>{busy ? <span className="spinner" /> : "Abrir"}</button>
+          </form>
+        </Sheet>
+      )}
+    </>
+  );
+}
+
+/** "Enviar mensaje": a window with this text on the PC's screen. `send` does the order and returns what to tell the user. */
+export function SendMessage({ disabled, sub, send }: { disabled?: boolean; sub: string; send: (text: string) => Promise<string> }) {
+  const [open, setOpen] = useState(false), [text, setText] = useState("");
+  const [busy, setBusy] = useState(false), [msg, setMsg] = useState(""), [err, setErr] = useState("");
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true); setErr(""); setMsg("");
+    try { setMsg(await send(text.trim())); setText(""); } catch (x) { setErr(errText((x as Error).message)); }
+    setBusy(false);
+  }
+  return (
+    <>
+      <button className="card apps-entry" disabled={disabled} onClick={() => { setMsg(""); setErr(""); setOpen(true); }}>
+        <MessageSquare size={24} className="accent" />
+        <span className="grow"><strong>Enviar mensaje</strong><small className="muted">{sub}</small></span>
+        <ChevronRight size={20} className="muted" />
+      </button>
+      {open && (
+        <Sheet title="Enviar mensaje" onClose={() => setOpen(false)}>
+          <form className="sheet-form" onSubmit={submit}>
+            <label>Mensaje<textarea rows={4} maxLength={500} required placeholder="¡Gracias por tu ayuda!" value={text} onChange={(e) => setText(e.target.value)} /></label>
+            <p className="muted small">Aparece en una ventana delante de todo en la pantalla del PC, hasta que la cierren. {500 - text.length} caracteres libres.</p>
+            {msg && <p className="notice ok" role="status">{msg}</p>}
+            {err && <p className="notice bad">{err}</p>}
+            <button className="btn primary" disabled={busy || !text.trim()}>{busy ? <span className="spinner" /> : "Enviar"}</button>
           </form>
         </Sheet>
       )}

@@ -10,7 +10,9 @@ export const COMMAND_TTL_MS = 60_000;
 export const HEARTBEAT = '{"type":"HEARTBEAT"}';
 export const HEARTBEAT_ACK = '{"type":"HEARTBEAT_ACK"}';
 
-export const OPERATIONS = ["SHUTDOWN", "RESTART", "SLEEP", "GET_STATUS", "GET_METRICS", "GET_SYSTEM_INFO", "LIST_APPS", "CLOSE_APP", "SCREENSHOT", "LIST_SHORTCUTS", "LAUNCH_APP", "OPEN_URL"] as const;
+export const OPERATIONS = ["SHUTDOWN", "RESTART", "SLEEP", "GET_STATUS", "GET_METRICS", "GET_SYSTEM_INFO", "LIST_APPS", "CLOSE_APP", "SCREENSHOT", "LIST_SHORTCUTS", "LAUNCH_APP", "OPEN_URL", "SHOW_MESSAGE"] as const;
+/** SHOW_MESSAGE: longest text shown in the window on the PC's screen. */
+export const MESSAGE_MAX = 500;
 /** OPEN_URL: which browser opens the link; "default" is the one Windows uses. */
 export const BROWSERS = ["default", "chrome", "firefox", "msedge"] as const;
 export type Browser = (typeof BROWSERS)[number];
@@ -59,7 +61,8 @@ export interface Metrics {
 /** CLOSE_APP: pid from a LIST_APPS result; force=false asks the app to close (it may ask to save), true kills it. */
 /** LAUNCH_APP: id of a Start-menu shortcut from a LIST_SHORTCUTS result (16 hex chars), never a path. */
 /** OPEN_URL: an http(s) link only (never file:, javascript: or a path), opened in the signed-in user's browser. */
-export type CommandParams = { pid: number; force: boolean } | { id: string } | { url: string; browser: Browser } | null;
+/** SHOW_MESSAGE: plain text (line breaks kept, other control characters removed) shown in a window on the PC's screen. */
+export type CommandParams = { pid: number; force: boolean } | { id: string } | { url: string; browser: Browser } | { text: string } | null;
 export type CommandRequest = Envelope<"COMMAND_REQUEST", { operation: Operation; expires_at: string; params?: CommandParams }>;
 
 /** Validates params for an operation; returns the canonical params or undefined when invalid. */
@@ -70,6 +73,12 @@ export function parseParams(operation: Operation, raw: unknown): CommandParams |
     let u: URL;
     try { u = new URL(url); } catch { return undefined; }
     return (u.protocol === "https:" || u.protocol === "http:") && !u.username && !u.password ? { url: u.href, browser: browser as Browser } : undefined;
+  }
+  if (operation === "SHOW_MESSAGE") {
+    const text = (raw as Record<string, unknown> | null)?.text;
+    if (typeof text !== "string") return undefined;
+    const clean = text.replace(/\r\n?/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f]/g, "").trim();
+    return clean.length > 0 && clean.length <= MESSAGE_MAX ? { text: clean } : undefined;
   }
   if (operation === "LAUNCH_APP") {
     const id = (raw as Record<string, unknown> | null)?.id;

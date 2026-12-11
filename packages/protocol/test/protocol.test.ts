@@ -18,6 +18,11 @@ describe("parseParams", () => {
     expect(parseParams("OPEN_URL", { url: "https://a.test", browser: "cmd" })).toBeUndefined();
     expect(parseParams("OPEN_URL", null)).toBeUndefined();
   });
+  it("SHOW_MESSAGE takes plain text up to 500 characters", () => {
+    expect(parseParams("SHOW_MESSAGE", { text: "  ¡Gracias, Hugo!\r\nBuen trabajo \u0007 " })).toEqual({ text: "¡Gracias, Hugo!\nBuen trabajo" });
+    for (const text of ["", "   ", "x".repeat(501), 5, null]) expect(parseParams("SHOW_MESSAGE", { text }), String(text)).toBeUndefined();
+    expect(parseParams("SHOW_MESSAGE", null)).toBeUndefined();
+  });
   it("LAUNCH_APP only takes a shortcut id, never a path", () => {
     expect(parseParams("LAUNCH_APP", { id: "0123456789abcdef" })).toEqual({ id: "0123456789abcdef" });
     expect(parseParams("LAUNCH_APP", { id: "C:/Windows/System32/cmd.exe" })).toBeUndefined();
