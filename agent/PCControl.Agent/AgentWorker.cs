@@ -1,4 +1,3 @@
-using Microsoft.Extensions.Hosting.WindowsServices;
 using System.Net.WebSockets;
 using System.Security.Cryptography;
 using System.Text;
@@ -33,7 +32,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
         _cfg = cfg;
         using var key = Identity.LoadKey();
         _ = Task.Run(() => LockLoopAsync(stop), stop); // enforced even while offline
-        if (WindowsServiceHelpers.IsWindowsService()) // not from a debug console
+        if (Service.IsService) // not from a debug console
         {
             _ = Task.Run(() => Updater.LoopAsync(log, stop), stop);
             _ = Task.Run(() => GuardLoopAsync(stop), stop);
@@ -91,7 +90,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
     void Unlinked()
     {
         log.LogError("This PC was unlinked from its account. Identity deleted; pair again to reconnect.");
-        if (WindowsServiceHelpers.IsWindowsService()) Guard.Release(); // administrators may uninstall or re-pair it now
+        if (Service.IsService) Guard.Release(); // administrators may uninstall or re-pair it now
         Identity.Delete();
         app.StopApplication(); // clean exit: the service stops instead of retrying with a revoked key
     }
@@ -109,10 +108,16 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
         }
     }
 
+#if WINDOWS
+    static bool StoppedByHand => StopWatcher.StoppedByHand;
+#else
+    static bool StoppedByHand => false; // systemd refuses a manual stop while linked (RefuseManualStop); a kill shows up as a Gap
+#endif
+
     /// <summary>Someone stopped the service with the PC on: tell the server while the link is still up (it alerts if it stays stopped).</summary>
     public override async Task StopAsync(CancellationToken ct)
     {
-        if (StopWatcher.StoppedByHand && _live is { State: WebSocketState.Open } ws)
+        if (StoppedByHand && _live is { State: WebSocketState.Open } ws)
         {
             try
             {

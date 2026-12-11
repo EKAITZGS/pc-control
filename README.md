@@ -1,7 +1,7 @@
 # PC CONTROL
 *Your PC. Your Control. Anywhere.*
 
-Control remoto de PCs con Windows 11 desde el móvil: Supabase (identidad y datos) + Cloudflare Workers / Durable Objects (conexiones en tiempo real) + un agente .NET que solo abre conexiones salientes.
+Control remoto de PCs con Windows 10/11 o Linux (Ubuntu, Zorin, Mint, Debian, Fedora…) desde el móvil: Supabase (identidad y datos) + Cloudflare Workers / Durable Objects (conexiones en tiempo real) + un agente .NET que solo abre conexiones salientes.
 
 - Arquitectura y protocolo: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)
 - Estado: [PROGRESS.md](PROGRESS.md)
@@ -24,6 +24,14 @@ apps/web/            (fase 4) PWA
 Para usar otra API (desarrollo): `.\PCControl.Agent.exe setup --api http://localhost:8787`.
 
 El exe no está firmado (no hay certificado de firma de código): Windows SmartScreen mostrará un aviso.
+
+### Linux
+
+En un terminal del PC: `curl -fsSL https://github.com/EKAITZGS/pc-control/releases/latest/download/install-linux.sh | sudo sh` (descarga `PCControl.Agent-linux-x64`, lo instala en `/opt/pccontrol` como servicio systemd `pccontrol-agent` y pide el código o muestra el QR). Instala ffmpeg si falta. Desinstalar: **Desvincular** en la app y luego `sudo /opt/pccontrol/PCControl.Agent uninstall`.
+
+- Igual que en Windows: métricas, apps abiertas, accesos del menú, abrir enlaces, captura y vídeo en directo (ffmpeg), bloqueo (logind), filtro web (políticas de Chrome, Edge, Brave, Chromium y Firefox en `/etc`), juegos (Steam, Heroic, Lutris…), apagar/reiniciar/suspender y actualizaciones automáticas.
+- Protección mientras está vinculado: `RefuseManualStop` + `Restart=always`, unidad y binario inmutables (`chattr +i`) y un temporizador `pccontrol-watchdog` que lo vuelve a activar cada minuto. Un usuario con sudo puede quitarlo (es su PC); queda la alerta «Posible manipulación». Para que un niño o alumno no pueda, su cuenta no debe tener sudo.
+- **Pantalla y apps necesitan una sesión X11.** El instalador desactiva Wayland en GDM (Ubuntu/Zorin con GNOME) si hay sesión Xorg; Ubuntu 25.10 o posterior ya no trae X11, así que ahí la captura, el vídeo y la lista de apps no funcionan (el resto sí).
 
 ## Desarrollo
 

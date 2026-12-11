@@ -147,7 +147,7 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
         </div>
         <button className={`btn small ${s.locked ? "" : "danger-fill"}`} disabled={busy || (s.locked && !canUnlock)} onClick={() => ask(s.locked
           ? { title: `¿Desbloquear ${device.name}?`, text: "Se podrá volver a usar con normalidad (si no está fuera de horario o sin tiempo de juego).", patch: { locked: false }, ok: "Desbloquear" }
-          : { title: `¿Bloquear ${device.name}?`, text: "La sesión de Windows se bloqueará ahora y no se podrá usar hasta que lo desbloquees desde aquí. No se cierra nada ni se pierde nada.", patch: { locked: true }, danger: true, ok: "Bloquear" })}>
+          : { title: `¿Bloquear ${device.name}?`, text: "La sesión del ordenador se bloqueará ahora y no se podrá usar hasta que lo desbloquees desde aquí. No se cierra nada ni se pierde nada.", patch: { locked: true }, danger: true, ok: "Bloquear" })}>
           {s.locked ? "Desbloquear" : "Bloquear"}
         </button>
       </div>
@@ -196,7 +196,7 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
           patch: { locked: false, games_blocked: false, web_mode: null, study_from: null, study_to: null, allowed_from: null, allowed_to: null } })}>
           Quitar todos los bloqueos
         </button>
-        <p className="muted small center-text">Para que no se pueda saltar, las cuentas de Windows de los usuarios deben ser <b>estándar</b> (sin permisos de administrador).</p>
+        <p className="muted small center-text">Para que no se pueda saltar, las cuentas de los usuarios en el ordenador deben ser <b>estándar</b> (sin permisos de administrador).</p>
       </>) : (<>
       {/* Today */}
       {(!group || !s.tracking) && <h2 className="section-title">{group ? "Registro" : "Hoy"}</h2>}
@@ -347,7 +347,7 @@ export function Parental({ data, id, group }: { data: Data; id: string; group?: 
           notify_night: false, games_blocked: false, games_from: null, games_to: null, notify_power_on: false, notify_power_off: false, web_mode: null, study_from: null, study_to: null } })}>
         Desactivar todo
       </button>
-      <p className="muted small center-text">Para que no se pueda saltar, la cuenta de Windows del niño debe ser <b>estándar</b> (sin permisos de administrador).</p>
+      <p className="muted small center-text">Para que no se pueda saltar, la cuenta del niño en el ordenador debe ser <b>estándar</b> (sin permisos de administrador; en Linux, sin sudo).</p>
       </>)}
 
       {confirm && (

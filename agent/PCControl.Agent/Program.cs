@@ -1,15 +1,11 @@
-using System.ComponentModel;
-using System.Diagnostics;
-using System.Security.Principal;
 using System.Text;
-using Microsoft.Extensions.Hosting.WindowsServices;
 using PCControl.Agent;
 using static PCControl.Agent.Guard;
 
-// PCControl.Agent.exe (double click)            → setup: ask for admin rights, install, ask for the pairing code
+// PCControl.Agent.exe (double click; Linux: sudo ./PCControl.Agent) → setup: install, ask for the pairing code
 // PCControl.Agent.exe pair <CODE> [--api <URL>] → create identity and link this PC to an account
 // PCControl.Agent.exe install | uninstall | status | run (console, for debugging)
-// The Windows service starts the exe without arguments and goes straight to "run".
+// The service (Windows service or systemd unit, see Service) starts it without arguments and goes straight to "run".
 // Service permissions and the watchdog live in Guard: while linked only SYSTEM can stop, disable or reconfigure it.
 // So a linked PC is reinstalled, re-paired or uninstalled only after unlinking it in the app (or by our own SYSTEM updater).
 const string Linked = "Este PC está vinculado a una cuenta de PC CONTROL. Para reinstalarlo, quitarlo o vincularlo a otra cuenta, primero desvincúlalo desde la app (menú del ordenador → Desvincular).";
@@ -18,7 +14,7 @@ const string DefaultApi = "https://pc-control-api.ekaitzmartinezm.workers.dev";
 var apiArg = args.SkipWhile(a => a != "--api").Skip(1).FirstOrDefault();
 var api = apiArg ?? DefaultApi;
 
-switch (args.FirstOrDefault()?.ToLowerInvariant() ?? (WindowsServiceHelpers.IsWindowsService() ? "run" : "setup"))
+switch (args.FirstOrDefault()?.ToLowerInvariant() ?? (Service.IsService ? "run" : "setup"))
 {
     case "setup":
         return await SetupAsync(api);
@@ -26,10 +22,10 @@ switch (args.FirstOrDefault()?.ToLowerInvariant() ?? (WindowsServiceHelpers.IsWi
     case "pair":
         RequireAdmin();
         if (Identity.LoadConfig() is not null) return Fail(Linked);
-        if (args.Length < 2) return Fail("Usage: PCControl.Agent.exe pair <CODE> [--api <URL>]");
+        if (args.Length < 2) return Fail($"Usage: {Service.Usage} pair <CODE> [--api <URL>]");
         var cfg = await Identity.PairAsync(api, args[1]);
         Console.WriteLine($"Paired. Device id: {cfg.DeviceId}");
-        RestartIfInstalled();
+        Service.RestartIfInstalled();
         return 0;
 
     // Helper mode: launched by the service inside the signed-in user's session (see UserSession). Fixed arguments only.
@@ -70,39 +66,40 @@ switch (args.FirstOrDefault()?.ToLowerInvariant() ?? (WindowsServiceHelpers.IsWi
     case "install":
         RequireAdmin();
         if (Identity.LoadConfig() is not null && !IsSystem) return Fail(Linked); // the updater runs this as SYSTEM
-        if (Install()) Console.WriteLine($"Updated to {Machine.AgentVersion}.");
-        else if (Identity.LoadConfig() is null) Console.WriteLine("Installed. Now run: PCControl.Agent.exe pair <CODE>");
+        if (Service.Install()) Console.WriteLine($"Updated to {Machine.AgentVersion}.");
+        else if (Identity.LoadConfig() is null) Console.WriteLine($"Installed. Now run: {Service.Usage} pair <CODE>");
         return 0;
 
     case "uninstall":
         RequireAdmin();
         if (Identity.LoadConfig() is not null) return Fail(Linked);
-        Sc($"/delete /tn \"{WatchdogTask}\" /f", ignoreErrors: true, tool: "schtasks.exe");
-        Sc($"sdset {ServiceName} {AdminSddl}", ignoreErrors: true);
-        Sc($"stop {ServiceName}", ignoreErrors: true);
-        Sc($"delete {ServiceName}", ignoreErrors: true);
-        Identity.Delete(); // removes the private key and config
-        Thread.Sleep(2000); // let the service process exit before deleting its exe
-        var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PCControl");
-        try { if (Directory.Exists(dir)) Directory.Delete(dir, recursive: true); }
-        catch (Exception ex) { Console.Error.WriteLine($"Could not remove {dir}: {ex.Message}"); }
+        Service.Uninstall();
         Console.WriteLine("Uninstalled and identity deleted.");
         return 0;
 
     case "selftest":
         Gap.SelfTest();
+#if !WINDOWS
+        PCControl.Agent.Linux.SelfTest.Run();
+#endif
+        return 0;
+
+    case "version": // read by the Linux updater (an ELF file has no version resource)
+        Console.WriteLine(Machine.AgentVersion);
         return 0;
 
     case "status":
         var c = Identity.LoadConfig();
         Console.WriteLine(c is null ? "Not paired." : $"Paired as {c.DeviceId} -> {c.ApiBase}");
-        Sc($"query {ServiceName}", ignoreErrors: true);
+        Service.Status();
         return 0;
 
     case "run":
         var builder = Host.CreateApplicationBuilder(args.Skip(1).ToArray());
+#if WINDOWS
         builder.Services.AddWindowsService(o => o.ServiceName = ServiceName); // no-op when run from a console
-        if (WindowsServiceHelpers.IsWindowsService()) builder.Services.AddSingleton<Microsoft.Extensions.Hosting.IHostLifetime, StopWatcher>(); // tells a manual stop from a shutdown
+        if (Service.IsService) builder.Services.AddSingleton<Microsoft.Extensions.Hosting.IHostLifetime, StopWatcher>(); // tells a manual stop from a shutdown
+#endif
         builder.Services.AddHostedService<AgentWorker>();
         await builder.Build().RunAsync();
         return 0;
@@ -113,12 +110,12 @@ switch (args.FirstOrDefault()?.ToLowerInvariant() ?? (WindowsServiceHelpers.IsWi
 
 static int Fail(string msg) { Console.Error.WriteLine(msg); return 1; }
 
-static bool IsAdmin() => new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator);
+static bool IsAdmin() => Environment.IsPrivilegedProcess; // elevated administrator on Windows, root on Linux
 
 static void RequireAdmin()
 {
     if (IsAdmin()) return;
-    Console.Error.WriteLine("Run this from an administrator terminal.");
+    Console.Error.WriteLine(OperatingSystem.IsWindows() ? "Run this from an administrator terminal." : $"Run it with sudo: sudo {Service.Usage} ...");
     Environment.Exit(1);
 }
 
@@ -126,25 +123,13 @@ static void RequireAdmin()
 static async Task<int> SetupAsync(string api)
 {
     Console.OutputEncoding = Encoding.UTF8;
-    if (!IsAdmin())
-    {
-        // No requireAdministrator manifest: the "apps"/"close" helpers must run as the normal user.
-        try
-        {
-            Process.Start(new ProcessStartInfo(Environment.ProcessPath!, $"setup --api \"{api}\"") { UseShellExecute = true, Verb = "runas" });
-            return 0;
-        }
-        catch (Win32Exception ex)
-        {
-            return Pause($"Hacen falta permisos de administrador para instalar ({ex.Message}). Vuelve a abrirlo y pulsa «Sí».", 1);
-        }
-    }
+    if (!IsAdmin()) return Service.Elevate(api) is { } why ? Pause(why, 1) : 0;
     try
     {
         Console.WriteLine($"PC CONTROL {Machine.AgentVersion}\n");
         if (Identity.LoadConfig() is not null) return Pause($"{Linked}\nSe actualiza solo; no hace falta instalarlo otra vez.", 0);
         Console.WriteLine("Instalando…");
-        Install();
+        Service.Install();
         var paired = Identity.LoadConfig() is not null;
         Console.WriteLine("Instalado.\n");
 
@@ -184,18 +169,16 @@ static async Task<int> SetupAsync(string api)
             try
             {
                 await Identity.PairAsync(api, code);
-                RestartIfInstalled();
+                Service.RestartIfInstalled();
                 Console.WriteLine("\nPC vinculado.");
                 break;
             }
             catch (Exception ex) { Console.WriteLine($"\n{PairError(ex)}\n"); }
         }
         cts.Cancel();
-        var started = Sc($"start {ServiceName}", ignoreErrors: true, quiet: true);
-        if (started is not (0 or 1056)) // 1056 = already running
-            return Pause($"El servicio no ha arrancado (error {started}). Reinicia el PC.", 1);
+        if (Service.Start() is { } notStarted) return Pause(notStarted, 1);
         Console.WriteLine("\nListo. El agente funciona en segundo plano; ya puedes cerrar esta ventana.\nPulsa Enter para salir.");
-        DeleteDownloadOnExit();
+        Service.DeleteDownloadOnExit();
         await (read ?? Task.Run(Console.ReadLine)); // reuse a pending read, if any, so Enter is not eaten twice
         return 0;
     }
@@ -216,90 +199,4 @@ static int Pause(string msg, int exitCode)
     Console.WriteLine($"\n{msg}\nPulsa Enter para salir.");
     Console.ReadLine();
     return exitCode;
-}
-
-/// <returns>true when the service already existed (update in place: identity in ProgramData is kept).</returns>
-static bool Install()
-{
-    // Service runs from Program Files (admin-only writable), not from wherever the download landed.
-    var installDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PCControl");
-    var exe = Path.Combine(installDir, "PCControl.Agent.exe");
-    Directory.CreateDirectory(installDir);
-    bool upgrading = Sc($"query {ServiceName}", ignoreErrors: true, quiet: true) == 0;
-    if (upgrading) StopService();
-    if (!string.Equals(Environment.ProcessPath, exe, StringComparison.OrdinalIgnoreCase)) CopyWithRetry(Environment.ProcessPath!, exe);
-    var binPath = $"binPath= \"\\\"{exe}\\\"\""; // stored with quotes: an unquoted "Program Files" path can be hijacked
-    if (upgrading)
-    {
-        Sc($"config {ServiceName} {binPath}", quiet: true);
-        Sc($"start {ServiceName}", ignoreErrors: true, quiet: true); // a linked service protects itself again (Guard.Protect)
-        return true;
-    }
-    Sc($"create {ServiceName} {binPath} start= delayed-auto DisplayName= \"PC CONTROL Agent\"", quiet: true);
-    Sc($"description {ServiceName} \"Remote power control and monitoring for PC CONTROL.\"", quiet: true);
-    Sc($"failure {ServiceName} reset= 86400 actions= restart/5000/restart/30000/restart/60000", quiet: true);
-    if (Identity.LoadConfig() is not null) Sc($"start {ServiceName}", quiet: true);
-    return false;
-}
-
-// The downloaded copy in Downloads shows up in Windows search as an app; the service runs from Program Files.
-// A running exe can't delete itself, so a hidden PowerShell waits for this window to close (Enter or X) and removes it.
-static void DeleteDownloadOnExit()
-{
-    var self = Environment.ProcessPath!;
-    var installed = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "PCControl", "PCControl.Agent.exe");
-    if (string.Equals(self, installed, StringComparison.OrdinalIgnoreCase)) return;
-    var cmd = $"Wait-Process -Id {Environment.ProcessId} -ErrorAction SilentlyContinue; Remove-Item -LiteralPath '{self.Replace("'", "''")}' -Force";
-    try
-    {
-        Process.Start(new ProcessStartInfo("powershell.exe", $"-NoProfile -NonInteractive -WindowStyle Hidden -Command \"{cmd}\"")
-            { UseShellExecute = false, CreateNoWindow = true })?.Dispose();
-    }
-    catch { /* only tidiness: the agent is installed either way */ }
-}
-
-static void StopService()
-{
-    // Only SYSTEM (the updater) or an unlinked install gets this far; the watchdog would restart it mid-copy.
-    Sc($"/delete /tn \"{WatchdogTask}\" /f", ignoreErrors: true, quiet: true, tool: "schtasks.exe");
-    Sc($"sdset {ServiceName} {AdminSddl}", ignoreErrors: true, quiet: true);
-    Sc($"stop {ServiceName}", ignoreErrors: true, quiet: true);
-    for (int i = 0; i < 40; i++) // wait up to 20 s for the process to release the exe
-    {
-        var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "sc.exe"), $"query {ServiceName}")
-            { UseShellExecute = false, RedirectStandardOutput = true, CreateNoWindow = true };
-        using var p = Process.Start(psi)!;
-        var output = p.StandardOutput.ReadToEnd();
-        p.WaitForExit();
-        if (output.Contains("STOPPED") || output.Contains(": 1 ")) return; // state 1 = STOPPED in any UI language
-        Thread.Sleep(500);
-    }
-}
-
-static void CopyWithRetry(string from, string to)
-{
-    for (int i = 0; ; i++)
-    {
-        try { File.Copy(from, to, overwrite: true); return; }
-        catch (IOException) when (i < 20) { Thread.Sleep(500); }
-    }
-}
-
-// A running service must reconnect with the new identity.
-static void RestartIfInstalled()
-{
-    if (Sc($"query {ServiceName}", ignoreErrors: true, quiet: true) != 0) return;
-    StopService();
-    Sc($"start {ServiceName}", ignoreErrors: true, quiet: true);
-}
-
-static int Sc(string arguments, bool ignoreErrors = false, bool quiet = false, string tool = "sc.exe")
-{
-    var psi = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, tool), arguments)
-        { UseShellExecute = false, RedirectStandardOutput = quiet, CreateNoWindow = true };
-    using var p = Process.Start(psi)!;
-    if (quiet) p.StandardOutput.ReadToEnd();
-    p.WaitForExit();
-    if (p.ExitCode != 0 && !ignoreErrors) throw new InvalidOperationException($"{tool} {arguments} failed ({p.ExitCode})");
-    return p.ExitCode;
 }

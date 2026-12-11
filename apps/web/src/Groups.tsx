@@ -221,7 +221,7 @@ function ClassCode({ groupId, name, joined, reload, onClose }: { groupId: string
 
   return (
     <Sheet title="Código de vinculación" onClose={onClose}>
-      <p className="muted small">{name} · en cada ordenador: <a className="link" href={AGENT_DOWNLOAD} target="_blank" rel="noreferrer">descarga el agente</a>, doble clic y escribe el código. Entran en el grupo con sus ajustes.</p>
+      <p className="muted small">{name} · en cada ordenador: <a className="link" href={AGENT_DOWNLOAD} target="_blank" rel="noreferrer">descarga el agente</a> (en Linux, la línea de «Vincular un ordenador»), ábrelo y escribe el código. Entran en el grupo con sus ajustes.</p>
       {code ? (
         <>
           <div className="code-box"><span>{code.code.slice(0, 4)}-{code.code.slice(4)}</span></div>

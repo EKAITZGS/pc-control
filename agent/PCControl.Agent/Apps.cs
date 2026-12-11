@@ -7,8 +7,9 @@ using System.Text.Json.Nodes;
 namespace PCControl.Agent;
 
 /// <summary>Open applications = processes that own a visible, titled, top-level window (what the taskbar shows).</summary>
-public static class Apps
+public static partial class Apps
 {
+#if WINDOWS
     // Never closable remotely: core Windows processes and the agent itself.
     static readonly HashSet<string> Protected = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -18,7 +19,19 @@ public static class Apps
     };
     // Closing their windows is fine, killing them is not (explorer = taskbar/desktop; the frame host holds every Store app).
     static readonly HashSet<string> NoForce = new(StringComparer.OrdinalIgnoreCase) { "explorer", "ApplicationFrameHost" };
+#else
+    // Linux: the desktop itself (display server, shell/panel, session, sound) and the agent. Process names are cut at 15 characters.
+    static readonly HashSet<string> Protected = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "systemd", "Xorg", "Xwayland", "dbus-daemon", "pipewire", "wireplumber", "pulseaudio", "gnome-shell", "gnome-session-b",
+        "cinnamon", "cinnamon-sessio", "plasmashell", "kwin_x11", "kwin_wayland", "ksmserver", "xfwm4", "xfce4-panel",
+        "xfce4-session", "xfdesktop", "mate-panel", "mate-session", "marco", "budgie-panel", "budgie-wm", "lxsession",
+        "gnome-screensav", "cinnamon-screen", "PCControl.Agent", "ffmpeg",
+    };
+    static readonly HashSet<string> NoForce = new(StringComparer.OrdinalIgnoreCase) { "nemo-desktop", "caja" }; // they draw the desktop
+#endif
 
+#if WINDOWS
     // ---------- runs inside the user's session (helper mode) ----------
 
     /// <summary>`PCControl.Agent.exe apps` → JSON array printed to stdout.</summary>
@@ -101,6 +114,7 @@ public static class Apps
         title = sb.ToString();
         return title != "Program Manager";
     }
+#endif
 
     // ---------- runs in the service ----------
 
@@ -117,7 +131,7 @@ public static class Apps
         using (p)
         {
             // Only apps of the person at the screen; never system processes, never other sessions.
-            if (p.SessionId != UserSession.ActiveSessionId || Protected.Contains(p.ProcessName)) throw new InvalidOperationException("APP_PROTECTED");
+            if (!UserSession.IsOurs(p) || Protected.Contains(p.ProcessName)) throw new InvalidOperationException("APP_PROTECTED");
             if (force && NoForce.Contains(p.ProcessName)) throw new InvalidOperationException("APP_PROTECTED");
             var name = p.ProcessName;
 
@@ -134,6 +148,7 @@ public static class Apps
         }
     }
 
+#if WINDOWS
     delegate bool EnumWindowsProc(IntPtr hwnd, IntPtr lParam);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumWindowsProc cb, IntPtr lParam);
     [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hwnd);
@@ -143,4 +158,5 @@ public static class Apps
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("user32.dll")] static extern bool PostMessage(IntPtr hwnd, uint msg, IntPtr w, IntPtr l);
     [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int value, int size);
+#endif
 }

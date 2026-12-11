@@ -33,13 +33,31 @@ public static class OpenUrl
         if (url is null || !Browsers.Contains(browser)) return "0";
         try
         {
+#if WINDOWS
             // "chrome.exe" etc. are found through Windows' App Paths; the default browser through the http(s) handler.
             var psi = browser == "default" ? new ProcessStartInfo(url) { UseShellExecute = true }
                 : new ProcessStartInfo($"{browser}.exe", $"\"{url}\"") { UseShellExecute = true };
+#else
+            // The default browser through xdg-open; the others by their usual command names.
+            var cmd = browser == "default" ? "xdg-open" : LinuxCommands[browser].FirstOrDefault(c => Linux.Sys.Which(c) is not null);
+            if (cmd is null) return "0";
+            Environment.CurrentDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); // not the agent's folder
+            Linux.Sys.Detach(cmd, url);
+            return "1";
+#endif
+#if WINDOWS
             psi.WorkingDirectory = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile); // not the agent's folder
             Process.Start(psi)?.Dispose();
             return "1";
+#endif
         }
         catch (System.ComponentModel.Win32Exception e) { Console.Error.WriteLine(e.Message); return "0"; } // that browser is not installed
     }
+
+    static readonly Dictionary<string, string[]> LinuxCommands = new()
+    {
+        ["chrome"] = ["google-chrome", "google-chrome-stable"],
+        ["firefox"] = ["firefox"],
+        ["msedge"] = ["microsoft-edge", "microsoft-edge-stable"],
+    };
 }

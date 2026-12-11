@@ -10,7 +10,7 @@ namespace PCControl.Agent;
 /// Parental control on the PC: a lock that re-locks Windows whenever someone unlocks it (only the phone lifts it)
 /// and, when enabled, which app is in the foreground once a minute. The server decides; this only enforces and reports.
 /// </summary>
-public static class Parental
+public static partial class Parental
 {
     public sealed record Policy(bool Lock, string? Reason, bool Tracking, string[] GamesExtra, string[] GamesIgnored, bool BlockGames = false,
         string? WebMode = null, string[]? WebBlock = null, string[]? WebAllow = null, bool Report = false)
@@ -57,13 +57,12 @@ public static class Parental
     {
         if (webChangedAt == DateTime.MinValue) return null;
         var changed = webChangedAt;
-        var session = UserSession.ActiveSessionId;
         var log = new List<string>();
         foreach (var name in RestartableBrowsers)
         {
             var old = Process.GetProcessesByName(name).Where(p =>
             {
-                try { return p.SessionId == session && p.StartTime < changed; } catch { return false; }
+                try { return UserSession.IsOurs(p) && p.StartTime < changed; } catch { return false; }
             }).ToList();
             if (old.Count == 0) continue;
             var hadWindow = false;
@@ -81,7 +80,7 @@ public static class Parental
             await Task.Delay(1500);
             foreach (var p in Process.GetProcessesByName(name))
                 using (p)
-                    try { if (p.SessionId == session && p.StartTime < changed) p.Kill(); } catch { /* already gone */ }
+                    try { if (UserSession.IsOurs(p) && p.StartTime < changed) p.Kill(); } catch { /* already gone */ }
             if (!hadWindow) continue; // only a background process: nothing the user was looking at
             try { UserSession.Run($"reopen {name}", TimeSpan.FromSeconds(10)); log.Add($"{name}:reopened"); }
             catch (Exception ex) { log.Add($"{name}:reopen failed {ex.Message}"); }
@@ -90,6 +89,7 @@ public static class Parental
         return log.Count == 0 ? null : $"Browsers opened before the website change restarted: {string.Join(' ', log)}";
     }
 
+#if WINDOWS
     /// <summary>Helper side (runs as the signed-in user): starts one of the fixed browsers again, restoring its last session.</summary>
     public static string Reopen(string name)
     {
@@ -106,6 +106,7 @@ public static class Parental
         Process.Start(new ProcessStartInfo(path, name == "firefox" ? "" : "--restore-last-session") { UseShellExecute = false })?.Dispose();
         return "OK";
     }
+#endif
 
     static Policy Load()
     {
@@ -118,7 +119,7 @@ public static class Parental
     public static bool EnforceLock()
     {
         if (!Current.Lock || !UserSession.IsUnlocked()) return false;
-        try { UserSession.Run("lock", TimeSpan.FromSeconds(5)); } catch { /* nobody signed in */ }
+        try { UserSession.Lock(); } catch { /* nobody signed in */ }
         return true;
     }
 
@@ -157,7 +158,7 @@ public static class Parental
     }
 
     // ---------- helper side (runs as the signed-in user) ----------
-
+#if WINDOWS
     public static void LockNow() => LockWorkStation();
 
     /// <summary>`foreground` → {"app","exe","game"}: name and exe of the foreground window's process; no window titles.</summary>
@@ -305,4 +306,5 @@ public static class Parental
     [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd, out uint pid);
     [DllImport("shell32.dll")] static extern int SHQueryUserNotificationState(out int state);
+#endif
 }

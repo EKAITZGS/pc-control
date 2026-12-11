@@ -1,7 +1,9 @@
 using System.Net.Http.Json;
-using System.Security.AccessControl;
 using System.Security.Cryptography;
+#if WINDOWS
+using System.Security.AccessControl;
 using System.Security.Principal;
+#endif
 using System.Text;
 using System.Text.Json;
 
@@ -9,10 +11,12 @@ namespace PCControl.Agent;
 
 public sealed record AgentConfig(string ApiBase, Guid DeviceId);
 
-/// <summary>Device identity: ECDSA P-256 key (DPAPI, machine scope) + config in %ProgramData%\PCControl, readable only by SYSTEM/Administrators.</summary>
+/// <summary>Device identity: ECDSA P-256 key + config, readable only by SYSTEM/Administrators (%ProgramData%\PCControl, key under
+/// DPAPI) or only by root (/var/lib/pccontrol, mode 700).</summary>
 public static class Identity
 {
-    public static readonly string Dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PCControl");
+    public static readonly string Dir = OperatingSystem.IsWindows()
+        ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PCControl") : "/var/lib/pccontrol";
     static string ConfigPath => Path.Combine(Dir, "agent.json");
     static string KeyPath => Path.Combine(Dir, "key.bin");
     static readonly byte[] Entropy = "PCControl.Agent.v1"u8.ToArray();
@@ -23,7 +27,7 @@ public static class Identity
     public static ECDsa LoadKey()
     {
         var key = ECDsa.Create();
-        key.ImportPkcs8PrivateKey(ProtectedData.Unprotect(File.ReadAllBytes(KeyPath), Entropy, DataProtectionScope.LocalMachine), out _);
+        key.ImportPkcs8PrivateKey(Unprotect(File.ReadAllBytes(KeyPath)), out _);
         return key;
     }
 
@@ -55,7 +59,7 @@ public static class Identity
 
         var cfg = new AgentConfig(apiBase.TrimEnd('/'), deviceId);
         CreateLockedDir();
-        File.WriteAllBytes(KeyPath, ProtectedData.Protect(key.ExportPkcs8PrivateKey(), Entropy, DataProtectionScope.LocalMachine));
+        File.WriteAllBytes(KeyPath, Protect(key.ExportPkcs8PrivateKey()));
         File.WriteAllText(ConfigPath, JsonSerializer.Serialize(cfg));
         return cfg;
     }
@@ -64,6 +68,10 @@ public static class Identity
     {
         if (Directory.Exists(Dir)) Directory.Delete(Dir, recursive: true);
     }
+
+#if WINDOWS
+    static byte[] Protect(byte[] b) => ProtectedData.Protect(b, Entropy, DataProtectionScope.LocalMachine);
+    static byte[] Unprotect(byte[] b) => ProtectedData.Unprotect(b, Entropy, DataProtectionScope.LocalMachine);
 
     // DPAPI machine scope lets any local user decrypt, so the folder ACL is what keeps the key private.
     static void CreateLockedDir()
@@ -76,4 +84,11 @@ public static class Identity
         var dir = Directory.CreateDirectory(Dir);
         dir.SetAccessControl(acl);
     }
+#else
+    // No DPAPI on Linux: as on Windows, the folder (root only) is what keeps the key private.
+    static byte[] Protect(byte[] b) => b;
+    static byte[] Unprotect(byte[] b) => b;
+    static void CreateLockedDir() =>
+        Directory.CreateDirectory(Dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+#endif
 }

@@ -9,7 +9,8 @@ namespace PCControl.Agent;
 /// The downloaded exe then runs the same "install" an administrator would run by hand (stop service, copy, start).</summary>
 static class Updater
 {
-    const string Repo = "EKAITZGS/pc-control", Asset = "PCControl.Agent.exe";
+    const string Repo = "EKAITZGS/pc-control";
+    public static readonly string Asset = OperatingSystem.IsWindows() ? "PCControl.Agent.exe" : "PCControl.Agent-linux-x64";
     /// <summary>Set just before our own installer stops the service, so that stop is not reported as someone switching it off.</summary>
     public static volatile bool Installing;
 
@@ -58,15 +59,25 @@ static class Updater
         Directory.CreateDirectory(dir);
         var exe = Path.Combine(dir, Asset);
         await File.WriteAllBytesAsync(exe, bytes, ct);
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(exe, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         // A release tagged higher than the exe inside it would reinstall every few hours: check the file itself.
-        if (!Version.TryParse(FileVersionInfo.GetVersionInfo(exe).FileVersion, out var fileVersion) || new Version(fileVersion.Major, fileVersion.Minor, fileVersion.Build) <= current)
+        if (!Version.TryParse(FileVersion(exe), out var fileVersion) || new Version(fileVersion.Major, fileVersion.Minor, fileVersion.Build) <= current)
         {
             log.LogWarning("Update {Version} discarded: the exe inside is version {File}", latest, fileVersion);
             return;
         }
         log.LogInformation("Updating {Current} -> {Version}", current, latest);
-        // Separate process: it stops this service, replaces the exe in Program Files and starts the service again.
+        // Separate process: it stops this service, replaces the installed exe and starts the service again.
         Installing = true;
-        Process.Start(new ProcessStartInfo(exe, "install") { UseShellExecute = false, CreateNoWindow = true });
+        Service.RunInstaller(exe);
+    }
+
+    /// <summary>Windows reads the version resource; a Linux binary has none, so it is asked (`version`). Already SHA-checked.</summary>
+    static string? FileVersion(string exe)
+    {
+        if (OperatingSystem.IsWindows()) return FileVersionInfo.GetVersionInfo(exe).FileVersion;
+        using var p = Process.Start(new ProcessStartInfo(exe, "version") { UseShellExecute = false, RedirectStandardOutput = true })!;
+        var v = p.StandardOutput.ReadToEnd().Trim();
+        return p.WaitForExit(30_000) ? v : null;
     }
 }

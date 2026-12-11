@@ -8,6 +8,8 @@ export const supabase = createClient(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY);
 // Public half of the Web Push (VAPID) key pair; the private half is a Worker secret.
 export const VAPID_PUBLIC_KEY = "BKzY5s6RKmAMcqY3y5w3SBjdzPX5qJHK-0OWiai41NcmxsJxoQ4RVSnlRWVqBb8Xt8RJVteyW7QTCh0BWPnykgA";
 export const AGENT_DOWNLOAD = "https://github.com/EKAITZGS/pc-control/releases/latest";
+/** Ubuntu, Zorin, Mint…: one line in a terminal (agent/install-linux.sh, a release asset). */
+export const LINUX_INSTALL = "curl -fsSL https://github.com/EKAITZGS/pc-control/releases/latest/download/install-linux.sh | sudo sh";
 
 export type Device = { id: string; name: string; os_version: string | null; created_at: string; group_id: string | null; user_id?: string };
 /** Someone with access to one PC through an invitation. */
@@ -80,7 +82,7 @@ const ERRORS: Record<string, string> = {
   DEVICE_LIMIT: "Has llegado al límite de ordenadores de tu cuenta", SLEEP_NOT_SUPPORTED: "Este equipo no admite suspensión",
   SCHEDULE_LIMIT: "Has llegado al máximo de 20 automatizaciones", SCHEDULE_IN_PAST: "Esa hora ya ha pasado, crea una nueva",
   INVALID_TIME: "Hora no válida", EXPIRED: "La orden caducó", DEVICE_UNLINKED: "El ordenador se desvinculó",
-  NO_USER_SESSION: "No hay nadie con la sesión iniciada en Windows", APP_PROTECTED: "Esta aplicación está protegida y no se puede cerrar desde aquí",
+  NO_USER_SESSION: "No hay nadie con la sesión iniciada en el ordenador", APP_PROTECTED: "Esta aplicación está protegida y no se puede cerrar desde aquí",
   OPERATION_NOT_ALLOWED: "Actualiza el agente del PC a la última versión", INVALID_PARAMS: "Petición no válida",
   INVALID_MINUTES: "Elige entre 15 minutos y 12 horas", INVALID_TIMEZONE: "Zona horaria no válida", INVALID_WEBSITE: "Web no válida (escribe solo el dominio, p. ej. twitch.tv)",
   ADMIN_ONLY: "Solo el administrador de la organización puede hacerlo",
@@ -94,7 +96,7 @@ const ERRORS: Record<string, string> = {
   INVALID_USES: "Elige entre 1 y 100 ordenadores", INVALID_NAME: "Escribe un nombre de hasta 64 letras",
   APP_NOT_FOUND: "Esa aplicación ya no está en el menú Inicio del PC", BROWSER_NOT_FOUND: "Ese navegador no está instalado en el PC: elige otro",
   OPEN_FAILED: "El PC no pudo abrir el enlace",
-  SCREEN_UNAVAILABLE: "No se puede ver la pantalla: el PC está bloqueado o mostrando un aviso de Windows",
+  SCREEN_UNAVAILABLE: "No se puede ver la pantalla: el PC está bloqueado, mostrando un aviso del sistema o usa Wayland (en Linux, entra en la sesión «Xorg»)",
 };
 export const errText = (e: string | null | undefined) => !e ? "" : ERRORS[e]
   ?? (/^HTTP 5\d\d$/.test(e) ? "El servidor no responde ahora mismo. Inténtalo de nuevo en un momento."

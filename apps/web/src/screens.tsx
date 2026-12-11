@@ -5,7 +5,7 @@ import {
 } from "lucide-react";
 import type { Session } from "@supabase/supabase-js";
 import {
-  AGENT_DOWNLOAD, DAY_SHORT, cap, OP_LABEL, ago, api, diskTotals, errText, fleetHealth, gb, issues, osShort, pct, ramPct, runCommand, scheduleText, supabase, uptime, when,
+  AGENT_DOWNLOAD, DAY_SHORT, LINUX_INSTALL, cap, OP_LABEL, ago, api, diskTotals, errText, fleetHealth, gb, issues, osShort, pct, ramPct, runCommand, scheduleText, supabase, uptime, when,
   type Command, type Device, type Group, type MetricPoint, type OpenApp, type Schedule, type Share, type Status,
 } from "./api";
 import { lastSeenAlert, termsOf, useWatch, type Data } from "./data";
@@ -91,7 +91,7 @@ export function Dashboard({ data, name, go }: { data: Data; name: string; go: (p
               action={loose.length > 0 && <button className="link" onClick={() => go("/devices")}>Ver todos</button>}>
               <DeviceTable data={data} devices={loose} go={go} limit={6} compact />
               {data.loaded && n === 0 && (
-                <EmptyState icon={<Monitor size={28} />} title="Ningún ordenador vinculado" text="Instala el agente en un PC con Windows y vincúlalo con un código o un QR."
+                <EmptyState icon={<Monitor size={28} />} title="Ningún ordenador vinculado" text="Instala el agente en un PC con Windows o Linux y vincúlalo con un código o un QR."
                   action={!data.center && <button className="btn primary small" onClick={() => go("/add")}><Plus size={18} />Vincular ordenador</button>} />
               )}
             </Panel>
@@ -247,7 +247,7 @@ export function Devices({ data, go }: { data: Data; go: (p: string) => void }) {
             text={`Aquí salen los que no están en ningún ${t.group}.`} action={<button className="btn primary small" onClick={() => go("/groups")}>Ir a {t.groups}</button>} />
         )}
         {data.loaded && data.devices.length === 0 && (
-          <EmptyState icon={<Monitor size={28} />} title="Ningún ordenador vinculado" text="Instala el agente en un PC con Windows y vincúlalo."
+          <EmptyState icon={<Monitor size={28} />} title="Ningún ordenador vinculado" text="Instala el agente en un PC con Windows o Linux y vincúlalo."
             action={!data.center && <button className="btn primary small" onClick={() => go("/add")}><Plus size={18} />Vincular ordenador</button>} />
         )}
       </section>
@@ -314,7 +314,7 @@ function useCommandRunner(device: Device, onDone: () => void) {
     try {
       const c = await runCommand(device.id, operation, { confirm });
       setToast(c.status === "COMPLETED"
-        ? { text: ["SHUTDOWN", "RESTART", "SLEEP"].includes(operation) ? `${OP_LABEL[operation]}: Windows lo ha aceptado` : `${OP_LABEL[operation]}: actualizado`, tone: "ok" }
+        ? { text: ["SHUTDOWN", "RESTART", "SLEEP"].includes(operation) ? `${OP_LABEL[operation]}: el ordenador lo ha aceptado` : `${OP_LABEL[operation]}: actualizado`, tone: "ok" }
         : { text: `${OP_LABEL[operation]}: ${errText(c.error) || "sin respuesta del ordenador"}`, tone: "bad" });
     } catch (e) {
       setToast({ text: `${OP_LABEL[operation]}: ${errText((e as Error).message)}`, tone: "bad" });
@@ -456,7 +456,7 @@ function DeviceDetailInner({ data, device, go, initial }: { data: Data; device: 
       {confirm && (
         <ConfirmDialog title={`¿${OP_LABEL[confirm]} ${device.name}?`} danger={confirm === "SHUTDOWN"} confirm={`Sí, ${OP_LABEL[confirm].toLowerCase()}`}
           text={confirm === "SLEEP" ? "El ordenador se suspenderá. Para despertarlo tendrás que usar el teclado o el ratón."
-            : "Los programas abiertos pueden perder el trabajo que no esté guardado. Windows puede pedir confirmación si alguna aplicación lo bloquea."}
+            : "Los programas abiertos pueden perder el trabajo que no esté guardado. El sistema puede pedir confirmación si alguna aplicación lo bloquea."}
           onConfirm={() => run(confirm, true)} onClose={() => setConfirm(null)} />
       )}
       {step && <DeviceMenu t={t} step={step} groups={data.groups} shares={data.shares.filter((x) => x.device_id === device.id)} device={device} onClose={() => setStep(null)} go={go} reload={data.reload} />}
@@ -945,7 +945,7 @@ function ScheduleDetail({ s, name, onClose, reload }: { s: Schedule; name: strin
 // ============================================================ add device
 export function AddDevice({ data, go }: { data: Data; go: (p: string) => void }) {
   const [code, setCode] = useState<{ code: string; expires_at: string } | null>(null);
-  const [err, setErr] = useState(""), [left, setLeft] = useState(0), [copied, setCopied] = useState(false);
+  const [err, setErr] = useState(""), [left, setLeft] = useState(0), [copied, setCopied] = useState(false), [cmdCopied, setCmdCopied] = useState(false);
   const [initial] = useState(data.devices.length);
 
   useEffect(() => {
@@ -971,10 +971,17 @@ export function AddDevice({ data, go }: { data: Data; go: (p: string) => void })
         <button className="btn" onClick={() => go("/share")}><Share2 size={18} /> Me han compartido un ordenador</button>
         <p className="muted small">O usa un código:</p>
         <div className="step"><span className="step-n">1</span><div><strong>Descarga e instala el agente</strong>
-          <p className="muted">Descarga PC Control Agent en el ordenador con Windows 11.</p>
-          <a className="btn small" href={AGENT_DOWNLOAD} target="_blank" rel="noreferrer"><Download size={16} /> Descargar agente</a></div></div>
+          <p className="muted"><b>Windows 10/11:</b> descarga PC Control Agent en el ordenador.</p>
+          <a className="btn small" href={AGENT_DOWNLOAD} target="_blank" rel="noreferrer"><Download size={16} /> Descargar agente</a>
+          <p className="muted"><b>Linux</b> (Ubuntu, Zorin, Mint…): abre un terminal y pega esta línea.</p>
+          <div className="code-box cmd">
+            <code>{LINUX_INSTALL}</code>
+            <button className="icon-btn" aria-label="Copiar comando de Linux" onClick={() => { navigator.clipboard.writeText(LINUX_INSTALL); setCmdCopied(true); setTimeout(() => setCmdCopied(false), 2000); }}>
+              {cmdCopied ? <Check size={20} className="accent" /> : <Copy size={20} />}
+            </button>
+          </div></div></div>
         <div className="step"><span className="step-n">2</span><div><strong>Introduce el código de vinculación</strong>
-          <p className="muted">Haz <b>doble clic</b> en el archivo descargado, acepta el permiso de administrador y escribe este código cuando te lo pida.</p></div></div>
+          <p className="muted">En Windows haz <b>doble clic</b> en el archivo descargado y acepta el permiso de administrador; en Linux te pedirá tu contraseña. Luego escribe este código cuando te lo pida.</p></div></div>
 
         {paired ? (
           <div className="paired"><Check size={32} className="accent" /><p>Ordenador vinculado</p><button className="btn primary" onClick={() => go("/devices")}>Ver mis equipos</button></div>

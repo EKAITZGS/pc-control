@@ -16,6 +16,12 @@ public static class UserSession
 
     public static uint ActiveSessionId => WTSGetActiveConsoleSessionId();
 
+    /// <summary>A process of the person at the screen (not a system process, not another session).</summary>
+    public static bool IsOurs(Process p) => p.SessionId == ActiveSessionId;
+
+    /// <summary>Locks the screen of the signed-in user.</summary>
+    public static void Lock() => Run("lock", TimeSpan.FromSeconds(5));
+
     /// <summary>true when someone is signed in at the screen and the session is not locked.</summary>
     public static bool IsUnlocked()
     {

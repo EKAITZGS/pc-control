@@ -1,26 +1,41 @@
 <Project Sdk="Microsoft.NET.Sdk.Worker">
 
+  <!-- One project, two agents: `dotnet publish -f net10.0-windows` (PCControl.Agent.exe) and `-f net10.0` (Linux, PCControl.Agent).
+       Windows-only code sits in #if WINDOWS or in the files removed below; Linux/ holds the Linux side of the same classes. -->
   <PropertyGroup>
-    <TargetFramework>net10.0-windows</TargetFramework>
+    <TargetFrameworks>net10.0-windows;net10.0</TargetFrameworks>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AssemblyName>PCControl.Agent</AssemblyName>
-    <Version>0.18.6</Version>
-    <ApplicationIcon>app.ico</ApplicationIcon>
-    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <Version>0.19.0</Version>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>
     <InvariantGlobalization>true</InvariantGlobalization>
-    <!-- Required by the LibraryImport source generator (P/Invoke); no hand-written unsafe code. -->
+    <!-- Required by the LibraryImport source generator (P/Invoke) and LiveVideo's COM calls. -->
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+  </PropertyGroup>
+
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
+    <RuntimeIdentifier>win-x64</RuntimeIdentifier>
+    <ApplicationIcon>app.ico</ApplicationIcon>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <RuntimeIdentifier>linux-x64</RuntimeIdentifier>
+    <NoWarn>$(NoWarn);CA1416</NoWarn> <!-- this build only runs on Linux -->
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Microsoft.Extensions.Hosting" Version="10.0.*" />
-    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.*" />
     <PackageReference Include="QRCoder" Version="1.9.0" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0-windows'">
+    <PackageReference Include="Microsoft.Extensions.Hosting.WindowsServices" Version="10.0.*" />
     <PackageReference Include="System.Security.Cryptography.ProtectedData" Version="10.0.*" />
     <PackageReference Include="System.Drawing.Common" Version="10.0.*" />
     <PackageReference Include="LibreHardwareMonitorLib" Version="0.9.6" />
+    <Compile Remove="Linux/**" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(TargetFramework)' == 'net10.0'">
+    <Compile Remove="Guard.cs;LiveVideo.cs;Machine.cs;ScreenCapture.cs;Sensors.cs;StartMenu.cs;StopWatcher.cs;UserSession.cs;WebFilter.cs;Service.cs" />
   </ItemGroup>
 </Project>
