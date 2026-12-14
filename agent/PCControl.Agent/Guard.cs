@@ -28,7 +28,9 @@ public static class Guard
     {
         Watchdog();
         Run("sc.exe", $"config {ServiceName} start= delayed-auto");
-        Run("sc.exe", $"failure {ServiceName} reset= 86400 actions= restart/5000/restart/30000/restart/60000");
+        // Killed in Task Manager → SCM relaunches it fast (abrupt exit counts as a failure). Short, flat delays so it comes
+        // right back even on repeated kills; a 60 s reset window keeps a genuinely broken exe from hammering restarts all day.
+        Run("sc.exe", $"failure {ServiceName} reset= 60 actions= restart/1000/restart/1000/restart/2000");
         Run("sc.exe", $"sdset {ServiceName} {ServiceSddl}");
         LockFiles();
     }
