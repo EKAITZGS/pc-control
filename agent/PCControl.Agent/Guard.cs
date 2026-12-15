@@ -33,6 +33,19 @@ public static class Guard
         Run("sc.exe", $"failure {ServiceName} reset= 60 actions= restart/1000/restart/1000/restart/2000");
         Run("sc.exe", $"sdset {ServiceName} {ServiceSddl}");
         LockFiles();
+        Firewall();
+    }
+
+    static string ExePath => Path.Combine(InstallDir, "PCControl.Agent.exe");
+
+    /// <summary>Keep the agent able to reach the server. An administrator's quickest way to cut it off is an outbound
+    /// Block rule (what muted one PC); so wipe every firewall rule for our exe and leave a single Allow. Called at start,
+    /// whenever a piece is missing, and once a minute from the guard loop. A determined admin has other routes (hosts,
+    /// DNS, taking ownership); this closes the easy one.</summary>
+    public static void Firewall()
+    {
+        Run("netsh.exe", $"advfirewall firewall delete rule name=all dir=out program=\"{ExePath}\"");
+        Run("netsh.exe", $"advfirewall firewall add rule name=\"PC CONTROL Agent\" dir=out program=\"{ExePath}\" action=allow enable=yes profile=any");
     }
 
     /// <summary>Lock the program folder so only SYSTEM may change it: an administrator can no longer rename or delete the

@@ -108,6 +108,7 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
         while (!stop.IsCancellationRequested)
         {
             try { await Task.Delay(TimeSpan.FromMinutes(1), stop); } catch (OperationCanceledException) { return; }
+            Guard.Firewall(); // undo an outbound block (the quick way to mute us); the other pieces only reset when missing
             if (Guard.Intact()) continue;
             log.LogWarning("Watchdog task or automatic start was removed; restoring them");
             Guard.Protect();

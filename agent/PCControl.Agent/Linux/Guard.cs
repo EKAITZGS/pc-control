@@ -83,6 +83,10 @@ public static class Guard
         Sys.Run("systemctl", "disable", $"{ServiceName}.service"); // like Windows' start= demand: pairing again enables it
     }
 
+    /// <summary>No-op on Linux: Windows heals an outbound firewall block here each minute; the Linux side relies on the
+    /// immutable units, systemd's restart, and the Gap alert. Add nftables/iptables healing here if it is ever needed.</summary>
+    public static void Firewall() { }
+
     /// <summary>Started by systemd (our service or the updater's systemd-run), not by a person at a terminal.</summary>
     public static bool IsSystem => Environment.IsPrivilegedProcess && Environment.GetEnvironmentVariable("INVOCATION_ID") is not null;
 
