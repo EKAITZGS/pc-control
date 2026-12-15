@@ -1,0 +1,39 @@
+name: Release
+# Sube una etiqueta v0.20.3 (git tag v0.20.3 && git push origin v0.20.3) y esto compila y publica el .exe/binario
+# que el agente descarga para autoactualizarse. La etiqueta debe coincidir con <Version> del csproj.
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: La etiqueta coincide con <Version>
+        shell: bash
+        run: |
+          v=$(grep -oP '(?<=<Version>)[^<]+' agent/PCControl.Agent/PCControl.Agent.csproj)
+          [ "$v" = "${GITHUB_REF_NAME#v}" ] || { echo "Etiqueta ${GITHUB_REF_NAME} != csproj $v"; exit 1; }
+      - run: dotnet publish agent/PCControl.Agent -f net10.0-windows -c Release
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: agent/PCControl.Agent/bin/Release/net10.0-windows/win-x64/publish/PCControl.Agent.exe
+  linux:
+    needs: windows # crea la release en el job de Windows; este solo añade sus archivos (sin carrera)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - run: dotnet publish agent/PCControl.Agent -f net10.0 -c Release
+      - run: cp agent/PCControl.Agent/bin/Release/net10.0/linux-x64/publish/PCControl.Agent agent/PCControl.Agent-linux-x64
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            agent/PCControl.Agent-linux-x64
+            agent/install-linux.sh
