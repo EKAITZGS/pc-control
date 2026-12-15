@@ -28,7 +28,13 @@ public sealed class AgentWorker(ILogger<AgentWorker> log, IHostApplicationLifeti
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
         var cfg = Identity.LoadConfig();
-        if (cfg is null) { log.LogError("Not paired. Double-click PCControl.Agent.exe and enter a pairing code."); return; }
+        if (cfg is null)
+        {
+            log.LogError("Not paired. Double-click PCControl.Agent.exe and enter a pairing code.");
+            // Identity gone without our Unlinked() (folder deleted by hand): drop the lock, or admins could never reinstall or uninstall it.
+            if (Service.IsService) Guard.Release();
+            return;
+        }
         _cfg = cfg;
         using var key = Identity.LoadKey();
         _ = Task.Run(() => LockLoopAsync(stop), stop); // enforced even while offline
